@@ -169,6 +169,9 @@ var settings_dialog: AcceptDialog
 var _a2g_placeholder: Control
 var _dock_button: Button
 var _panel_docked := false
+## Whether the editor's bottom panel was already expanded before our
+## dock opened it — redocking only collapses what our dock raised.
+var _bottom_panel_was_open := false
 ## The remote-drop overlays parked inside the editor's own surfaces —
 ## the 3D viewport's input surface and the FileSystem dock's list.
 var _drop_overlays: Array[Control] = []
@@ -809,11 +812,18 @@ func _undock_panel(switch_to_3d := true) -> void:
 			_a2g_dock_shell.set("dock_icon", icon)
 		_a2g_dock_shell.set("force_show_icon", true)
 		main_screen.reparent(_a2g_dock_shell)
+		var bp := _editor_bottom_panel()
+		_bottom_panel_was_open = bp != null and bp.is_visible()
 		call("add_dock", _a2g_dock_shell)
 		# add_dock inserts without selecting — the previous tab (e.g.
 		# Shader Editor) stays active. Surface our dock instead.
 		if _a2g_dock_shell.has_method("make_visible"):
 			_a2g_dock_shell.call("make_visible")
+		# make_visible selects the tab but doesn't re-show a collapsed
+		# host — a bottom-slot dock stays invisible otherwise.
+		var host := _editor_bottom_panel()
+		if host != null and not host.visible:
+			host.show()
 	else:
 		add_control_to_dock(DOCK_SLOT_LEFT_UL, main_screen)
 	main_screen.show()
@@ -838,6 +848,13 @@ func _redock_panel() -> void:
 	else:
 		call("remove_control_from_docks", main_screen)
 		EditorInterface.get_editor_main_screen().add_child(main_screen)
+	# A bottom-slot dock removal leaves the bottom panel expanded on the
+	# next tab (Shader Editor) — collapse it unless it was already open
+	# before we docked.
+	if not _bottom_panel_was_open:
+		var bp := _editor_bottom_panel()
+		if bp != null:
+			bp.hide()
 	if _a2g_placeholder != null:
 		_a2g_placeholder.hide()
 	_refresh_dock_button()
@@ -873,6 +890,26 @@ func _make_placeholder() -> void:
 func _refresh_dock_button() -> void:
 	if _dock_button != null:
 		_dock_button.set_pressed_no_signal(_panel_docked)
+
+
+## The editor's bottom panel host (Output/Shader Editor/… tabs) — an
+## internal @EditorBottomPanel@N container outside the main screen, found
+## by walking the editor window. Null where the layout has no such host.
+func _editor_bottom_panel() -> Control:
+	if not is_inside_tree():
+		return null
+	return _find_bottom_panel(get_tree().root)
+
+
+func _find_bottom_panel(node: Node) -> Control:
+	if node is Control and (node.get_class() == "EditorBottomPanel"
+			or String(node.name).contains("EditorBottomPanel")):
+		return node
+	for c in node.get_children():
+		var found := _find_bottom_panel(c)
+		if found != null:
+			return found
+	return null
 
 
 ## The remote-drop overlays — one parked on the 3D viewport's input
