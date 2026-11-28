@@ -29,7 +29,8 @@ extends Node3D
 		_apply_sky()
 ## Texture repeat on the ground plane's material — a dropped .tres is
 ## duplicated first so the on-disk resource keeps its own scale.
-@export_range(0.25, 8.0, 0.25) var ground_tiling := 1.0:
+## or_greater: the inspector accepts typed values past the slider cap.
+@export_range(0.25, 8.0, 0.25, "or_greater") var ground_tiling := 1.0:
 	set(v):
 		ground_tiling = v
 		_apply_tiling()
@@ -104,12 +105,16 @@ var _host_tick := 0
 ## what it touched. Same-scene refs stay valid while solo runs.
 var _solo_active := false
 var _solo_saved := {}
+## The Sun's stage rotation as authored in the .tscn — diffuse skies
+## without a dominant disc fall back to it.
+var _sun_home := Basis()
 
 const PANEL_SCENE_PATH := \
 		"res://addons/assets2godot/a2g/a2g_preview_panel.tscn"
 
 
 func _ready() -> void:
+	_sun_home = $Sun.basis
 	_apply_lighting()
 	_apply_sky()
 	_apply_tiling()
@@ -371,10 +376,37 @@ func _wire_ui(vb: VBoxContainer) -> void:
 			var o = wr.get_ref()
 			if o != null:
 				o.use_preview_lighting = on)
+	var sky_auto: CheckBox = vb.get_node_or_null("SkyRow/SkyAuto")
+	if sky_auto != null:
+		sky_auto.toggled.connect(
+			func(on: bool) -> void:
+				if Engine.is_editor_hint():
+					EditorInterface.get_editor_settings().set_setting(
+						SceneDrop.SETTING_HDRI_AUTO, on))
 	_bind_slider(vb.get_node("SkyRow/SkySlider"),
 		vb.get_node("SkyRow/SkyVal"), wr, &"sky_energy")
-	_bind_slider(vb.get_node("UvRow/UvSlider"),
-		vb.get_node("UvRow/UvVal"), wr, &"ground_tiling")
+	# Ground tiling pairs the slider with a typeable SpinBox — values
+	# past the cap grow the slider range in 8-steps so the thumb
+	# never pins at the edge. Both write the export; both directions
+	# sync no-signal against feedback loops.
+	var uv_slider: HSlider = vb.get_node("UvRow/UvSlider")
+	var uv_spin: SpinBox = vb.get_node("UvRow/UvVal")
+	# Blend into the panel: no boxed line-edit background — the value
+	# reads like the labels around it, the arrows keep the affordance.
+	uv_spin.get_line_edit().flat = true
+	uv_spin.prefix = "×"
+	uv_slider.value_changed.connect(
+		func(v: float) -> void:
+			var o = wr.get_ref()
+			if o != null:
+				o.ground_tiling = v
+				uv_spin.set_value_no_signal(v))
+	uv_spin.value_changed.connect(
+		func(v: float) -> void:
+			var o = wr.get_ref()
+			if o != null:
+				o.ground_tiling = v
+				o._fit_uv_range(uv_slider, uv_spin, v))
 	var zones := {
 		"ZoneGrid/ZnRefs": &"show_references",
 		"ZoneGrid/ZnTargets": &"show_targets",
@@ -418,9 +450,11 @@ func _style_headlines(vb: VBoxContainer) -> void:
 		var fv := FontVariation.new()
 		fv.base_font = l.get_theme_default_font()
 		fv.variation_embolden = 0.7
-		fv.spacing_glyph = 2
+		fv.spacing_glyph = 4
 		l.add_theme_font_override(&"font", fv)
-		l.add_theme_font_size_override(&"font_size", 13)
+	# One step under body size, scale-following — a hardcoded px value
+	# ignores the editor scale, full body size is too loud for caps.
+		l.add_theme_font_size_override(&"font_size", l.get_theme_default_font_size() - 2)
 
 
 func _bind_slider(s: HSlider, val: Label, wr: WeakRef, prop: StringName) -> void:
@@ -430,6 +464,18 @@ func _bind_slider(s: HSlider, val: Label, wr: WeakRef, prop: StringName) -> void
 			if o != null:
 				o.set(prop, v)
 				val.text = "×%.2f" % v)
+
+
+## Grow-only slider cap in 8-steps: a typed tiling past the current
+## maximum keeps the thumb inside the track at a useful position
+## instead of pinning at the edge. Slider and SpinBox share the cap
+## (the box still accepts more via allow_greater).
+func _fit_uv_range(slider: HSlider, spin: SpinBox, v: float) -> void:
+	var cap := maxf(8.0, ceilf(v / 8.0) * 8.0)
+	if not is_equal_approx(slider.max_value, cap):
+		slider.max_value = cap
+		spin.max_value = cap
+	slider.set_value_no_signal(v)
 
 
 ## Checkbox ON → frames the bounds of all enabled zones together:
@@ -520,13 +566,21 @@ func _sync_controls(vb: VBoxContainer) -> void:
 	var sky: HSlider = vb.get_node_or_null(^"SkyRow/SkySlider")
 	if sky != null:
 		sky.editable = use_preview_lighting
+	var sky_auto: CheckBox = vb.get_node_or_null(^"SkyRow/SkyAuto")
+	if sky_auto != null:
+		# Editor-only behavior (drops don't happen at runtime) — the
+		# switch reads the shared editor setting, same key the ⋮ menu
+		# writes, so both stay in step whenever either UI shows.
+		sky_auto.visible = Engine.is_editor_hint()
+		if Engine.is_editor_hint():
+			_sync_check(sky_auto, SceneDrop.hdri_auto_exposure())
 	if sky != null and not is_equal_approx(sky.value, sky_energy):
 		sky.set_value_no_signal(sky_energy)
 		vb.get_node(^"SkyRow/SkyVal").text = "×%.2f" % sky_energy
 	var uv: HSlider = vb.get_node(^"UvRow/UvSlider")
-	if not is_equal_approx(uv.value, ground_tiling):
-		uv.set_value_no_signal(ground_tiling)
-		vb.get_node(^"UvRow/UvVal").text = "×%.2f" % ground_tiling
+	var uv_spin: SpinBox = vb.get_node(^"UvRow/UvVal")
+	_fit_uv_range(uv, uv_spin, ground_tiling)
+	uv_spin.set_value_no_signal(ground_tiling)
 
 
 func _sync_check(c: CheckBox, on: bool) -> void:
@@ -593,6 +647,26 @@ func _apply_lighting() -> void:
 	$WorldEnvironment.environment = env if use_preview_lighting else null
 	$Sun.visible = use_preview_lighting
 	_resync_controls()
+
+
+## The Sun basis matching a panorama's dominant disc — the standard
+## HDRI pairing the engine does not automate. Diffuse skies (no
+## peak) fall back to the authored home rotation. Pure: the scene
+## drop reads this eagerly so its undo action carries two bases and
+## no image; _orient_sun applies it directly where no undo runs
+## (autoplace). Emission runs along the light's -Z, photons travel
+## sun→scene.
+func _sun_basis_for(img: Image) -> Basis:
+	var dir := SceneDrop._sky_sun_direction(img)
+	if dir == Vector3.ZERO:
+		return _sun_home
+	var up := Vector3.FORWARD if absf(dir.y) > 0.99 else Vector3.UP
+	return Basis.looking_at(-dir, up)
+
+
+func _orient_sun(img: Image) -> void:
+	if is_inside_tree():
+		$Sun.basis = _sun_basis_for(img)
 
 
 ## Only an injected stage has a foreign lighting context to defer
@@ -671,7 +745,15 @@ func _autoplace() -> void:
 				c.set_surface_override_material(0, m)
 			i += 1
 	if not d["hdris"].is_empty():
-		var tex := _load_tex(d["hdris"].pick_random())
+		var hdri_path: String = d["hdris"].pick_random()
+		# Decode once — the texture builds from it and the auto-exposure
+		# measures it, same split as the scene drop's commit.
+		var img := SceneDrop._decode_sky_image(hdri_path)
+		var tex: Texture2D = null
+		if img != null:
+			tex = SceneDrop._sky_texture_from_image(img)
+		else:
+			tex = _load_tex(hdri_path)
 		if tex != null:
 			var sm := PanoramaSkyMaterial.new()
 			sm.panorama = tex
@@ -681,6 +763,10 @@ func _autoplace() -> void:
 			if se != null:
 				se.sky = sky
 			activate_sky = true
+			if img != null and SceneDrop.hdri_auto_exposure():
+				sky_energy = SceneDrop._sky_energy_norm(img)
+			if img != null and SceneDrop.hdri_sun_sync():
+				_orient_sun(img)
 			_resync_controls()
 	_center_model(d["models"])
 
