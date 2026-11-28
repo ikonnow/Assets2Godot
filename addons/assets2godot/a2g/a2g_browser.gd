@@ -66,6 +66,9 @@ var _assets: Array = []
 var _preview_map := {}
 var _view_mode := View.GRID
 var _list_entries: Array = []
+# Row pressed with the plain left button — the details popup waits for
+# the release so drag gestures out of the list stay uninterrupted.
+var _press_index := -1
 var _split_btn: Button
 ## Invisible expander standing in for the search field while the browser
 ## controls are hidden — keeps the split button pinned to the toolbar's
@@ -232,8 +235,11 @@ func _ready() -> void:
 	_list.item_clicked.connect(_on_list_item_clicked)
 	_list.item_activated.connect(_on_list_item_activated)
 	_list.multi_selected.connect(func(_i, _s): _update_import_btn())
-	# res:// rows drag like the FileSystem dock — the engine's own "files"
-	# payload, so every native drop target accepts it.
+	_list.gui_input.connect(_on_list_gui_input)
+	# Rows drag like the FileSystem dock — the engine's own "files"
+	# payload, so every native drop target accepts it. External indexed
+	# rows ride along as absolute paths; targets that can't use them
+	# (native editor drops) ignore them, the scene overlay stages them.
 	_list.set_drag_forwarding(_on_list_drag, Callable(), Callable())
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(_list)
@@ -535,17 +541,39 @@ func _rebuild() -> void:
 
 
 ## A plain left-click opens the detail popup like the provider tabs'
-## cards do; Ctrl/Shift-click stays plain selection for multi-select,
-## right-click opens the context menu (FileSystem-dock behavior).
+## cards do — but only on RELEASE: item_clicked fires on press, and
+## opening the popup there covers the list mid-gesture, so every drag
+## out of the browser died against the popup's own drop handling. The
+## press is remembered here and _on_list_gui_input resolves it on
+## release; a real drag never delivers the release to the list, so
+## drag gestures never pop details. Ctrl/Shift-click stays plain
+## selection for multi-select, right-click opens the context menu on
+## press (FileSystem-dock behavior).
 func _on_list_item_clicked(index: int, _at: Vector2, mouse_button: int) -> void:
 	if index >= _list_entries.size():
 		return
 	match mouse_button:
 		MOUSE_BUTTON_LEFT:
 			if not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_SHIFT):
-				_show_entry_details(_list_entries[index])
+				_press_index = index
 		MOUSE_BUTTON_RIGHT:
 			A2GUI.asset_context_menu(_list_entries[index], _list)
+
+
+## Left-release over the pressed row opens the details popup — the
+## click completes without having become a drag.
+func _on_list_gui_input(ev: InputEvent) -> void:
+	if _press_index < 0:
+		return
+	var mb := ev as InputEventMouseButton
+	if mb == null or mb.button_index != MOUSE_BUTTON_LEFT or mb.pressed:
+		return
+	var idx := _press_index
+	_press_index = -1
+	if idx >= _list_entries.size():
+		return
+	if _list.get_item_at_position(mb.position, true) == idx:
+		_show_entry_details(_list_entries[idx])
 
 
 ## Double-click = the FileSystem dock's Open action. The click that
@@ -556,15 +584,20 @@ func _on_list_item_activated(index: int) -> void:
 		A2GUI._open_entry(_list_entries[index])
 
 
-## FileSystem-identical files drag for the selected res:// rows; rows
-## pointing outside the project can't join a files drag, so a selection
-## with no res:// path just doesn't drag.
+## FileSystem-identical files drag for the selected rows. res:// paths
+## feed every native drop target; external indexed rows ride along as
+## absolute paths in the same payload — targets that can't use them
+## ignore them, and the scene overlay stages them into the project.
 func _on_list_drag(_at: Vector2) -> Variant:
+	# A starting drag voids the pending click — otherwise the stale
+	# press index could pop details for a row the next release lands
+	# on, long after the drag ended elsewhere.
+	_press_index = -1
 	var files: Array[String] = []
 	for idx in _list.get_selected_items():
 		if idx < _list_entries.size():
 			var p := str(_list_entries[idx].get("path", ""))
-			if p.begins_with("res://"):
+			if p != "":
 				files.append(p)
 	if files.is_empty():
 		return null
