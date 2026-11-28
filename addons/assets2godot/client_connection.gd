@@ -24,6 +24,11 @@ const WAIT_STARTING: float = 1
 const WAIT_STARTING_SLOW: float = 3
 const STARTING_FAST_PROBES: int = 5
 const STARTING_TIMEOUT: int = 30000
+# A healthy Client answers within a few seconds of launch; silence past
+# this mark means it died at startup (typically an unbindable port —
+# Windows excluded port ranges make a port both free and unbindable) and
+# the next candidate gets a try instead of grinding the full timeout.
+const STARTING_PORT_TIMEOUT: int = 12000
 const REQUEST_TIMEOUT: int = 3000
 # minimum process frames before a request can be considered timed out
 # (guards against false timeouts when the main loop is suspended);
@@ -59,6 +64,19 @@ static func engine_enum_name(engine_class: String, enum_name: String, value: int
 	return str(value)
 
 
+## True when a listen socket can actually bind the port. Windows excluded
+## port ranges (Hyper-V/WSL reservations, see `netsh interface ipv4 show
+## excludedportrange tcp`) make a port both free — nothing answers during
+## exploration — and unbindable, so the Client dies at launch with
+## WSAEACCES. Only a bind probe detects that; the probe socket closes
+## immediately, the race window before the Client's own bind is small.
+static func port_bindable(port_str: String) -> bool:
+	var probe := TCPServer.new()
+	var err := probe.listen(port_str.to_int(), "127.0.0.1")
+	probe.stop()
+	return err == OK
+
+
 var plugin: EditorPlugin
 var client: ClientBinary
 
@@ -66,6 +84,10 @@ var state: State = State.DISABLED
 var fail_reason: String = ""
 var port: String = CLIENT_PORTS[0]
 var taken_ports: Array[String] = []
+# Ports that killed a launched Client or failed a bind probe — excluded
+# ranges don't heal within a session, so unlike taken_ports this list
+# survives re-explorations.
+var unbindable_ports: Array[String] = []
 var failed_requests: int = 0
 var connected_client_version: String = ""
 # Poll faster while someone waits for task reports, see set_fast_poll().
@@ -175,6 +197,12 @@ func enter_state(new_state: State) -> void:
 				plugin.log_info("Connected to Client v%s on port %s" % [connected_client_version, port])
 			else:
 				plugin.log_info("Connected to Client on port %s" % port)
+			if port != plugin.preferred_port:
+				# A working port is the best launch candidate for the next
+				# session — either exploration finds this Client on it, or
+				# it is free and provably bindable.
+				plugin.log_info("Remembering working port %s" % port)
+				plugin.set_preferred_port(port)
 			connected.emit()
 
 	changed.emit()
@@ -407,8 +435,12 @@ func request_failed() -> void:
 		if port_index < CLIENT_PORTS.size():
 			port = CLIENT_PORTS[port_index]
 		else:
-			port = choose_start_port()
 			plugin.log_verbose("No running Client found")
+			var start_port := choose_start_port()
+			if start_port.is_empty():
+				fail("no bindable port available")
+				return
+			port = start_port
 			enter_state(State.STARTING)
 
 	elif state == State.STARTING:
@@ -416,6 +448,22 @@ func request_failed() -> void:
 		if starting_elapsed >= STARTING_TIMEOUT:
 			plugin.log_error("Failed to connect to Client on port %s after %s tries in %d ms." % [port, failed_requests, starting_elapsed])
 			fail("connection timeout")
+			return
+		if starting_elapsed >= STARTING_PORT_TIMEOUT:
+			# Silence past the fast-probe phase means this Client is dead —
+			# typically a port it could never bind. Blacklist it and try the
+			# next candidate instead of grinding the full timeout. A merely
+			# slow Client may still come up on the abandoned port; it exits
+			# with the editor like any other instance.
+			if not unbindable_ports.has(port):
+				unbindable_ports.append(port)
+			var next_port := choose_start_port()
+			if next_port.is_empty():
+				fail("no bindable port available")
+				return
+			plugin.log_warning("Client on port %s not answering after %d ms — trying port %s" % [port, starting_elapsed, next_port])
+			port = next_port
+			enter_state(State.STARTING)
 			return
 		if failed_requests == STARTING_FAST_PROBES:
 			plugin.log_verbose("Client not up after %d fast probes, slowing probes to %ss" % [STARTING_FAST_PROBES, WAIT_STARTING_SLOW])
@@ -454,21 +502,35 @@ func update_poll_rate() -> void:
 
 
 func choose_start_port() -> String:
-	# The preferred port is the desired port, but discovery may have found an
-	# unusable Client already running on it. In that case start on another known
-	# port that we did not find occupied.
+	# The preferred port is the desired port, but discovery may have found
+	# an unusable Client already running on it — or it may be unbindable
+	# (Windows excluded port range). In either case start on another known
+	# port that is neither occupied nor unbindable. "" when nothing is
+	# viable — falling back to a known-dead port just delays the failure.
 	var desired: String = plugin.preferred_port
-	if not taken_ports.has(desired):
+	if _port_viable(desired):
 		return desired
 
-	plugin.log_info("Desired port %s is occupied by an incompatible Client, choosing another port..." % desired)
+	plugin.log_info("Desired port %s is unusable, choosing another port..." % desired)
 	for candidate in CLIENT_PORTS:
-		if not taken_ports.has(candidate):
+		if _port_viable(candidate):
 			plugin.log_info("Selected port %s for the Client" % candidate)
 			return candidate
 
-	plugin.log_warning("All known ports are occupied, falling back to %s" % desired)
-	return desired
+	plugin.log_warning("All known ports are occupied or unbindable")
+	return ""
+
+
+## A launch candidate must be neither occupied by something else nor
+## unbindable; failed probes are remembered for the session.
+func _port_viable(candidate: String) -> bool:
+	if taken_ports.has(candidate) or unbindable_ports.has(candidate):
+		return false
+	if not port_bindable(candidate):
+		plugin.log_info("Port %s is not bindable (reserved/excluded?), skipping" % candidate)
+		unbindable_ports.append(candidate)
+		return false
+	return true
 
 
 func send_unsubscribe() -> void:
