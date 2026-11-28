@@ -11,6 +11,7 @@ extends Button
 ## the addon version and a GitHub release check.
 
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
+const SceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
 const SettingsDialog = preload("res://addons/assets2godot/ui/settings_dialog.gd")
 
 ## The repository's latest-release endpoint — api.github.com wants a
@@ -20,7 +21,8 @@ const RELEASES_API := "https://api.github.com/repos/ikonnow/Assets2Godot/release
 const A2G_DIR := "res://Assets2Godot"
 
 enum Item { SETTINGS, OPEN_DIR, UPDATE, UPDATE_STATUS, SOURCES, ISSUES,
-	VERSION, SHOW_FILES, TAB_LOGOS, PANEL_DOCKED, PREVIEW_SCENE }
+	VERSION, SHOW_FILES, TAB_LOGOS, PANEL_DOCKED, PREVIEW_SCENE, HDRI_AUTO,
+	HDRI_SUN }
 ## Provider check items get consecutive ids from this base — index into
 ## plugin.PROVIDERS maps back to the provider entry.
 const PROVIDER_BASE := 100
@@ -152,38 +154,49 @@ func _fill_menu() -> void:
 		_menu.set_item_tooltip(-1, "Show the %s tab.%s" % [p.get("title", key),
 			" The Client keeps running — the A2G index needs it." if daemon else \
 			" Its catalog never fetches while off."])
-	_menu.add_separator("A2G FILE SETTINGS")
+	# Context-based sections: the file browser's fine-tuning only makes
+	# sense while that surface is on screen — a provider tab showing
+	# "Browser view" or "Thumbnail size" rows reads as broken settings.
+	# The menu rebuilds on every open anyway, so gating is free.
+	var file_ctx: bool = plugin.a2g_surface_active()
+	if file_ctx:
+		_menu.add_separator("A2G FILE SETTINGS")
 	for i in VIEW_MODES.size():
 		_view_menu.add_radio_check_item(VIEW_MODES[i], i)
 		_view_menu.set_item_checked(i, int(_es(SETTING_VIEW, 0)) == i)
-	_menu.add_submenu_item("Browser view", _view_menu.name)
-	_menu.set_item_icon(-1, get_theme_icon("FileList", "EditorIcons"))
-	_menu.set_item_tooltip(-1, "Gallery tiles or a compact list — shared with the Settings dialog (applies on next browser load).")
+	if file_ctx:
+		_menu.add_submenu_item("Browser view", _view_menu.name)
+		_menu.set_item_icon(-1, get_theme_icon("FileList", "EditorIcons"))
+		_menu.set_item_tooltip(-1, "Gallery tiles or a compact list — shared with the Settings dialog (applies on next browser load).")
 	for i in THUMB_SIZES.size():
 		_thumb_menu.add_radio_check_item("%d px" % THUMB_SIZES[i], i)
 		_thumb_menu.set_item_checked(i, _es(SETTING_THUMB, 256) == THUMB_SIZES[i])
-	_menu.add_submenu_item("Thumbnail size", _thumb_menu.name)
-	_menu.set_item_icon(-1, get_theme_icon("ImageTexture", "EditorIcons"))
-	_menu.set_item_tooltip(-1, "Render size for thumbnails of files outside res:// — also in Settings.")
+	if file_ctx:
+		_menu.add_submenu_item("Thumbnail size", _thumb_menu.name)
+		_menu.set_item_icon(-1, get_theme_icon("ImageTexture", "EditorIcons"))
+		_menu.set_item_tooltip(-1, "Render size for thumbnails of files outside res:// — also in Settings.")
 	for i in SCENE_CAPS.size():
 		_cap_menu.add_radio_check_item(str(SCENE_CAPS[i]), i)
 		_cap_menu.set_item_checked(i, _es(SETTING_CAP, 300) == SCENE_CAPS[i])
-	_menu.add_submenu_item("Scene resources cap", _cap_menu.name)
-	_menu.set_item_icon(-1, get_theme_icon("NodeInfo", "EditorIcons"))
-	_menu.set_item_tooltip(-1, "Max resources collected from the open scene for the Assets view.")
+	if file_ctx:
+		_menu.add_submenu_item("Scene resources cap", _cap_menu.name)
+		_menu.set_item_icon(-1, get_theme_icon("NodeInfo", "EditorIcons"))
+		_menu.set_item_tooltip(-1, "Max resources collected from the open scene for the Assets view.")
 	for i in TEX_FORMATS.size():
 		var label: String = "Auto" if TEX_FORMATS[i] == "auto" else TEX_FORMATS[i].to_upper()
 		_fmt_menu.add_radio_check_item(label, i)
 		_fmt_menu.set_item_checked(i, _es(SETTING_TEX_FORMAT, "auto") == TEX_FORMATS[i])
 	# Icon check row like the provider switches above — a plain check
 	# item renders its box offset from the icon_check rows' boxes.
-	_menu.add_icon_check_item(get_theme_icon("File", "EditorIcons"), "Show all files", Item.SHOW_FILES)
-	_menu.set_item_checked(-1, bool(_es(SETTING_FILES, false)))
-	_menu.set_item_tooltip(-1, "List text files, configs and scripts in the Assets view too.")
+	if file_ctx:
+		_menu.add_icon_check_item(get_theme_icon("File", "EditorIcons"), "Show all files", Item.SHOW_FILES)
+		_menu.set_item_checked(-1, bool(_es(SETTING_FILES, false)))
+		_menu.set_item_tooltip(-1, "List text files, configs and scripts in the Assets view too.")
 	_menu.add_separator("A2G SETTINGS")
-	_menu.add_submenu_item("Texture format", _fmt_menu.name)
-	_menu.set_item_icon(-1, get_theme_icon("AssetStore", "EditorIcons"))
-	_menu.set_item_tooltip(-1, "Default format for texture downloads — Auto picks PNG for opacity maps. Per-provider overrides live in Settings.")
+	if not file_ctx:
+		_menu.add_submenu_item("Texture format", _fmt_menu.name)
+		_menu.set_item_icon(-1, get_theme_icon("AssetStore", "EditorIcons"))
+		_menu.set_item_tooltip(-1, "Default format for texture downloads — Auto picks PNG for opacity maps. Per-provider overrides live in Settings.")
 	# Opt-in provider marks inside the tabs — a panel feature, so it
 	# sits with the dock/preview switches under Assets2Godot.
 	_menu.add_icon_check_item(get_theme_icon("TabBar", "EditorIcons"),
@@ -201,6 +214,14 @@ func _fill_menu() -> void:
 		"Preview stage in edited scene", Item.PREVIEW_SCENE)
 	_menu.set_item_checked(-1, plugin.preview_scene_enabled())
 	_menu.set_item_tooltip(-1, "Places the neutral test stage inside the edited scene — internal child, never saved. Its environment replaces the scene's while on.")
+	_menu.add_icon_check_item(get_theme_icon("DirectionalLight3D", "EditorIcons"),
+		"Auto-expose dropped skies", Item.HDRI_AUTO)
+	_menu.set_item_checked(-1, bool(_es(SceneDrop.SETTING_HDRI_AUTO, true)))
+	_menu.set_item_tooltip(-1, "Measure a dropped HDRI's brightness and attenuate the sky energy to match — bright day skies stop overexposing, dark skies keep their character. Off writes the raw drop like before.")
+	_menu.add_icon_check_item(get_theme_icon("DirectionalLight3D", "EditorIcons"),
+		"Sync sun to dropped skies", Item.HDRI_SUN)
+	_menu.set_item_checked(-1, bool(_es(SceneDrop.SETTING_HDRI_SUN, true)))
+	_menu.set_item_tooltip(-1, "Rotate the preview stage's sun onto the dropped HDRI's sun disc — shadows agree with the visible sky. Dropped into a scene without a directional light, one is added (sky light alone cannot cast shadows). Off leaves lighting untouched.")
 	var has_dir := DirAccess.dir_exists_absolute(A2G_DIR)
 	_menu.add_icon_item(get_theme_icon("Folder", "EditorIcons"), "Show downloads folder", Item.OPEN_DIR)
 	if not has_dir:
@@ -281,6 +302,14 @@ func _on_id_pressed(id: int) -> void:
 		Item.PREVIEW_SCENE:
 			plugin.set_preview_scene(not plugin.preview_scene_enabled())
 			_menu.set_item_checked(idx, plugin.preview_scene_enabled())
+		Item.HDRI_AUTO:
+			_set_es(SceneDrop.SETTING_HDRI_AUTO,
+				not bool(_es(SceneDrop.SETTING_HDRI_AUTO, true)))
+			_menu.set_item_checked(idx, bool(_es(SceneDrop.SETTING_HDRI_AUTO, true)))
+		Item.HDRI_SUN:
+			_set_es(SceneDrop.SETTING_HDRI_SUN,
+				not bool(_es(SceneDrop.SETTING_HDRI_SUN, true)))
+			_menu.set_item_checked(idx, bool(_es(SceneDrop.SETTING_HDRI_SUN, true)))
 		Item.OPEN_DIR:
 			_menu.hide()
 			EditorInterface.get_file_system_dock().navigate_to_path(A2G_DIR)
