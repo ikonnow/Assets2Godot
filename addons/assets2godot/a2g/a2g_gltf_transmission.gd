@@ -8,8 +8,11 @@ extends GLTFDocumentExtension
 ##
 ## The hook is _import_post_parse: state.json carries the raw glTF
 ## materials including their extensions, state.get_materials() the
-## already-converted Godot materials, index-aligned — material i in
-## the json is material i in Godot. _import_post would only fire in
+## already-converted Godot materials, index-aligned — the alignment is
+## undocumented in the class reference but source-verified:
+## gltf_document.cpp's _parse_materials iterates the json array in
+## strict index order with no dedup or reordering. _import_post would
+## only fire in
 ## the generate_scene path (verified in godot-4.7 gltf_document.cpp);
 ## post_parse runs in both the editor import and bare runtime parses.
 ## Anything without a transmissionFactor is untouched, so non-glass
@@ -27,6 +30,15 @@ const SETTING := "assets2godot/gltf_transmission_fix"
 ## would be invisible even to the specular highlights that carry the
 ## glass read. 0.15 keeps thin lenses present but clearly see-through.
 const ALPHA_FLOOR := 0.15
+
+
+## Declaring support matters beyond cosmetics: a glTF listing the
+## extension in extensionsRequired — not just extensionsUsed — fails
+## the engine's validation outright unless a registered extension
+## claims it (documented on _get_supported_extensions). Conversion
+## means we genuinely support it.
+func _get_supported_extensions() -> PackedStringArray:
+	return PackedStringArray(["KHR_materials_transmission"])
 
 
 func _import_post_parse(state: GLTFState) -> Error:
