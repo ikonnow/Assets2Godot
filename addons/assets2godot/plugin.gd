@@ -69,6 +69,7 @@ const A2GAmbientcg = preload("res://addons/assets2godot/a2g/a2g_ambientcg.gd")
 const A2GSettingsButton = preload("res://addons/assets2godot/a2g/a2g_settings_button.gd")
 const A2GSceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
 const A2GInspectorDrops = preload("res://addons/assets2godot/a2g/a2g_inspector_drops.gd")
+const A2GGltfTransmission = preload("res://addons/assets2godot/a2g/a2g_gltf_transmission.gd")
 const AcgTerrain = preload("res://addons/assets2godot/a2g/a2g_terrain.gd")
 const Auth = preload("res://addons/assets2godot/auth.gd")
 const BlenderImport = preload("res://addons/assets2godot/blender_import.gd")
@@ -192,6 +193,9 @@ const PROVIDERS := [
 var _provider_panes := {}
 ## The custom EditorResourcePreviewGenerator registered in _enter_tree.
 var _preview_gen: EditorResourcePreviewGenerator
+## Registered GLTFDocumentExtension converting KHR_materials_transmission
+## at import time — see a2g_gltf_transmission.gd.
+var _gltf_transmission: GLTFDocumentExtension
 ## The live preview-stage instance while assets2godot/preview_scene is
 ## on — an INTERNAL, ownerless child of the edited scene root (hidden
 ## in the dock, never saved, dies with the root).
@@ -211,6 +215,10 @@ func _enter_tree() -> void:
 		ProjectSettings.set_setting(
 			"rendering/textures/vram_compression/compress_with_gpu", false)
 	init_settings()
+	# Glass conversion hook for every glTF import in the project —
+	# inert for assets without transmission materials.
+	_gltf_transmission = A2GGltfTransmission.new()
+	GLTFDocument.register_gltf_document_extension(_gltf_transmission)
 	# The A2G preview generator fills the gaps the built-ins leave
 	# (external images, .glb/.gltf/.fbx) inside the native preview queue.
 	# request_draw_and_wait exists only since 4.6 (godot#96897) — on
@@ -253,6 +261,9 @@ func _enter_tree() -> void:
 # No unsubscribe here: on editor shutdown the request never reaches the
 # Client, as the HTTPRequest is freed with the plugin before it's sent.
 func _exit_tree() -> void:
+	if _gltf_transmission != null:
+		GLTFDocument.unregister_gltf_document_extension(_gltf_transmission)
+		_gltf_transmission = null
 	if _preview_gen != null:
 		var previewer := EditorInterface.get_resource_previewer()
 		if previewer != null:
@@ -1060,6 +1071,7 @@ func init_settings() -> void:
 	add_editor_setting(SETTING_A2G_THUMB_SIZE, 256, PROPERTY_HINT_ENUM, "128,256,512")
 	add_editor_setting(SETTING_A2G_SCENE_CAP, 300, PROPERTY_HINT_RANGE, "50,2000,50")
 	add_editor_setting(SETTING_A2G_SHOW_FILES, false)
+	add_editor_setting(A2GGltfTransmission.SETTING, true)
 	add_editor_setting(SETTING_A2G_TAB_LOGOS, false)
 	add_editor_setting(A2GSceneDrop.SETTING_HDRI_AUTO, true)
 	add_editor_setting(A2GSceneDrop.SETTING_HDRI_SUN, true)
