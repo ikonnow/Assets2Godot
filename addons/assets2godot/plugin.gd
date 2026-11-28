@@ -68,6 +68,7 @@ const A2GPolyhaven = preload("res://addons/assets2godot/a2g/a2g_polyhaven.gd")
 const A2GAmbientcg = preload("res://addons/assets2godot/a2g/a2g_ambientcg.gd")
 const A2GSettingsButton = preload("res://addons/assets2godot/a2g/a2g_settings_button.gd")
 const A2GSceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
+const A2GInspectorDrops = preload("res://addons/assets2godot/a2g/a2g_inspector_drops.gd")
 const AcgTerrain = preload("res://addons/assets2godot/a2g/a2g_terrain.gd")
 const Auth = preload("res://addons/assets2godot/auth.gd")
 const BlenderImport = preload("res://addons/assets2godot/blender_import.gd")
@@ -754,6 +755,13 @@ func select_provider(pane: Control) -> void:
 	select_tab(_tab_panes.find(pane))
 
 
+## True while the A2G organization surface (index/file browser) covers
+## the provider tabs — the context signal for surface-dependent UI like
+## the ⋮ menu's conditional sections.
+func a2g_surface_active() -> bool:
+	return _a2g_button != null and _a2g_button.button_pressed
+
+
 func _on_a2g_toggled(pressed: bool) -> void:
 	if pressed:
 		for p in _tab_panes:
@@ -929,6 +937,10 @@ func _install_drop_overlays() -> void:
 	fs_ov.parking = base
 	base.add_child(fs_ov)
 	_drop_overlays.append(fs_ov)
+	# Inspector material slots get their overlays from a scanner -
+	# pickers come and go with every selection change, so no fixed
+	# install set exists.
+	base.add_child(A2GInspectorDrops.new())
 
 
 ## Public entry: open the A2G organization surface; [param section]
@@ -1049,6 +1061,8 @@ func init_settings() -> void:
 	add_editor_setting(SETTING_A2G_SCENE_CAP, 300, PROPERTY_HINT_RANGE, "50,2000,50")
 	add_editor_setting(SETTING_A2G_SHOW_FILES, false)
 	add_editor_setting(SETTING_A2G_TAB_LOGOS, false)
+	add_editor_setting(A2GSceneDrop.SETTING_HDRI_AUTO, true)
+	add_editor_setting(A2GSceneDrop.SETTING_HDRI_SUN, true)
 	add_editor_setting(SETTING_A2G_PANEL_MODE, PanelMode.EMBEDDED, PROPERTY_HINT_ENUM,
 		"Embedded,Docked")
 	# Heightmap-terrain drops (ambientCG terrain type): the mesh builds in
