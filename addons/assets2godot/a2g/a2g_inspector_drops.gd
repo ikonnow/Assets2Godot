@@ -1,0 +1,78 @@
+@tool
+extends Control
+## Watches the editor inspector and parks a drop overlay inside the
+## assign button of every material-typed EditorResourcePicker.
+##
+## Engine facts this relies on (verified against godot-4.7 source):
+##   - the drop walk only ascends the ancestor chain, so a full-rect
+##     child of the assign button is asked first; when it declines,
+##     the walk reaches the button and the picker's own forwarding
+##     runs - native behavior bit-identical.
+##   - the assign button is not a Container, so a child control does
+##     not fight any layout.
+##   - pickers are rebuilt constantly by inspector refreshes; the
+##     overlays die with their buttons, and this scanner re-installs
+##     on whatever appears next.
+##
+## The control itself is invisible and empty - pure logic host parked
+## under the editor base control by the plugin.
+
+const A2GSceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
+
+## Frames between inspector rescans - cheap tree walk, but constant.
+const RESCAN_FRAMES := 45
+
+var _tick := 0
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_process(true)
+
+
+func _process(_dt: float) -> void:
+	_tick += 1
+	if _tick < RESCAN_FRAMES:
+		return
+	_tick = 0
+	scan()
+
+
+## Returns how many overlays were installed this pass.
+static func scan() -> int:
+	var insp: Control = EditorInterface.get_inspector()
+	if insp == null:
+		return 0
+	var installed_count := 0
+	for n in insp.find_children("*", "Control", true, false):
+		if n.get_class() != "EditorResourcePicker":
+			continue
+		if not str(n.get("base_type")).contains("Material"):
+			continue
+		var btn := assign_button_of(n)
+		if btn == null or has_overlay(btn):
+			continue
+		var ov: Control = A2GSceneDrop.new()
+		ov.mode = A2GSceneDrop.Mode.INSPECTOR
+		ov.pinned_host = btn
+		ov.picker = n
+		btn.add_child(ov)
+		installed_count += 1
+	return installed_count
+
+
+## The assign button is the one Button child laid out to expand -
+## the edit/menu companions stay fixed-width (verified live: flags 3
+## vs 1 on a MeshInstance3D's material pickers).
+static func assign_button_of(pckr: Control) -> Button:
+	for c in pckr.get_children():
+		if c is Button and (c.size_flags_horizontal & Control.SIZE_EXPAND) != 0:
+			return c
+	return null
+
+
+static func has_overlay(btn: Button) -> bool:
+	for c in btn.get_children():
+		if c is Control and c.get_script() == A2GSceneDrop:
+			return true
+	return false

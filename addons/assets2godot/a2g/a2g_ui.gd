@@ -16,9 +16,14 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	var sep_font := FontVariation.new()
 	sep_font.base_font = menu.get_theme_default_font()
 	sep_font.variation_embolden = 0.7
-	sep_font.spacing_glyph = 2
+	sep_font.spacing_glyph = 4
 	menu.add_theme_font_override(&"font_separator", sep_font)
-	menu.add_theme_font_size_override(&"font_separator_size", 11)
+	# One step under the theme's body size — hardcoded pixels don't
+	# follow the editor scale, so the headings shrank relative to
+	# everything else on scaled displays; full body size reads too
+	# loud for caps. Bold + letterspacing carry the heading read.
+	menu.add_theme_font_size_override(&"font_separator_size",
+		menu.get_theme_default_font_size() - 2)
 
 const KIND_BY_EXT := {
 	"fbx": "model", "obj": "model", "gltf": "model", "glb": "model",
@@ -157,6 +162,11 @@ static func _card_drag_data(_at: Vector2, item: Control) -> Variant:
 	var path := str(payload.get("path", ""))
 	var data: Variant = null
 	if path.begins_with("res://"):
+		data = {"type": "files", "files": [path]}
+	elif path != "" and FileAccess.file_exists(path):
+		# External indexed files ride as absolute paths in the same
+		# payload — native targets ignore what they can't use, the
+		# scene overlay stages them into the project on drop.
 		data = {"type": "files", "files": [path]}
 	elif str(payload.get("remote_slug", "")) != "":
 		# A downloaded material drags as its local .tres — the engine's
@@ -703,7 +713,11 @@ static func stage_into_project(entry: Dictionary) -> String:
 ## Batch copy into res://imported_assets/<name>/ — the same staging the
 ## single-file path uses, minus scan/navigation so callers can write
 ## .import params between copy and scan (the import dialog) or report
-## per-file results (batch import). Returns
+## per-file results (batch import). A .gltf travels with its companions
+## (buffers/images referenced by uri, relative structure kept) — a bare
+## .gltf copy is a broken model. Copies are skipped when the target is
+## already byte-identical, so repeat imports/drops of the same asset
+## cost nothing and never trigger a reimport. Returns
 ## {"staged": [{src, dst}], "failed": [{entry, error}]}.
 static func stage_files(entries: Array) -> Dictionary:
 	var staged := []
@@ -721,21 +735,83 @@ static func stage_files(entries: Array) -> Dictionary:
 			failed.append({"entry": e, "error": "couldn't create %s (%s)" % [dir_res, error_string(mk)]})
 			continue
 		var dst := dir_res.path_join(src.get_file())
-		var err := DirAccess.copy_absolute(src, ProjectSettings.globalize_path(dst))
+		var err := _copy_unless_identical(src, ProjectSettings.globalize_path(dst))
 		if err != OK:
 			failed.append({"entry": e, "error": "couldn't copy %s (%s)" % [src, error_string(err)]})
 			continue
+		if src.get_extension().to_lower() == "gltf":
+			for comp in _gltf_companions(src):
+				var comp_dst := ProjectSettings.globalize_path(
+					dir_res.path_join(comp.get("rel")))
+				DirAccess.make_dir_recursive_absolute(comp_dst.get_base_dir())
+				_copy_unless_identical(comp.get("abs"), comp_dst)
 		# A same-basename preview image travels with the asset — the
 		# sibling match that powers browser thumbnails also keeps the
 		# staged copy's preview instead of orphaning in the project.
 		for ext in PREVIEW_IMAGE_EXTS:
 			var sib: String = src.get_basename() + "." + ext
 			if FileAccess.file_exists(sib):
-				DirAccess.copy_absolute(sib, ProjectSettings.globalize_path(
+				_copy_unless_identical(sib, ProjectSettings.globalize_path(
 					dir_res.path_join(sib.get_file())))
 				break
 		staged.append({"entry": e, "src": src, "dst": dst})
 	return {"staged": staged, "failed": failed}
+
+
+## Copy src over dst unless dst already holds the same bytes — size is
+## the cheap gate, md5 the arbiter. Repeat staging of an unchanged asset
+## skips the write entirely, which also means the importer never sees a
+## phantom change.
+static func _copy_unless_identical(src: String, dst: String) -> int:
+	if FileAccess.file_exists(dst):
+		var sf := FileAccess.open(src, FileAccess.READ)
+		var df := FileAccess.open(dst, FileAccess.READ)
+		if sf != null and df != null:
+			var same_size := sf.get_length() == df.get_length()
+			sf.close()
+			df.close()
+			if same_size and FileAccess.get_md5(src) == FileAccess.get_md5(dst):
+				return OK
+		elif sf != null:
+			sf.close()
+		elif df != null:
+			df.close()
+	return DirAccess.copy_absolute(src, dst)
+
+
+## Companion files a .gltf needs next to itself: every buffers[]/images[]
+## uri that isn't embedded (data:) — percent-decoded, resolved against
+## the .gltf's own directory, returned as {abs, rel} pairs so the staged
+## copy keeps the relative layout the URIs expect. Missing files are
+## simply not listed (the model is broken either way; staging doesn't
+## make it worse).
+static func _gltf_companions(gltf_path: String) -> Array:
+	var out := []
+	var f := FileAccess.open(gltf_path, FileAccess.READ)
+	if f == null:
+		return out
+	var data: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not data is Dictionary:
+		return out
+	var base := gltf_path.get_base_dir()
+	var seen := {}
+	for section in ["buffers", "images"]:
+		for entry in data.get(section, []):
+			if not entry is Dictionary:
+				continue
+			var uri := str(entry.get("uri", ""))
+			if uri == "" or uri.begins_with("data:"):
+				continue
+			var rel := uri.uri_decode().replace("\\", "/")
+			if rel in seen or rel.is_absolute_path() or rel.begins_with(".."):
+				seen[rel] = true
+				continue
+			seen[rel] = true
+			var abs := base.path_join(rel).simplify_path()
+			if FileAccess.file_exists(abs):
+				out.append({"abs": abs, "rel": rel})
+	return out
 
 
 ## Godot can import .blend when the Blender Import settings say so:

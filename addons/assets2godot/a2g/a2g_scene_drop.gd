@@ -23,11 +23,12 @@ const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const AcgTerrain = preload("res://addons/assets2godot/a2g/a2g_terrain.gd")
 const Conversions = preload("res://addons/assets2godot/conversions.gd")
 
-enum Mode { SCENE, FILESYSTEM }
+enum Mode { SCENE, FILESYSTEM, INSPECTOR }
 
 ## Unshaded gradient — one 12-triangle box, no lighting/fog/depth
 ## pipeline, one `progress` uniform per tick. Below `progress` the fill
-## color shows, above it the empty tint; `dims_y` normalizes height.
+## color shows, above it the empty tint; `sweep_dir`/`sweep_span`
+## normalize the fill coordinate along the sweep axis.
 const GHOST_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_test_disabled, depth_draw_never;
@@ -35,12 +36,21 @@ render_mode unshaded, blend_mix, cull_disabled, depth_test_disabled, depth_draw_
 uniform vec4 fill_col : source_color = vec4(0.25, 0.6, 1.0, 0.35);
 uniform vec4 empty_col : source_color = vec4(0.25, 0.6, 1.0, 0.06);
 uniform float progress : hint_range(0.0, 1.0) = 1.0;
-uniform float dims_y = 1.0;
+// Fill sweep direction in mesh-local units + the mesh's extent along
+// it. Vertical (0,1,0)/span 1 = bottom-to-top; flat payloads sweep
+// horizontally instead (front-to-back from the camera) — a thin
+// slab's vertical fill crosses in a flash and reads as nothing.
+uniform vec3 sweep_dir = vec3(0.0, 1.0, 0.0);
+uniform float sweep_span = 1.0;
+// Fill-coordinate shift — 0.5 centers the sweep on the mesh (boxes:
+// bottom-to-top), 0.0 starts it at the mesh middle (the sky dome:
+// horizon-to-zenith, nothing wasted underground).
+uniform float sweep_offset = 0.5;
 
 varying float h;
 
 void vertex() {
-	h = VERTEX.y / dims_y + 0.5;
+	h = dot(VERTEX, sweep_dir) / sweep_span + sweep_offset;
 }
 
 void fragment() {
@@ -78,16 +88,44 @@ const HDRI_EMPTY := Color(0.5, 0.9, 0.5, 0.06)
 ## The HDRI ghost is a dome around the drop point, not the payload
 ## AABB — a sky's placement is global, so the box's footprint meant
 ## nothing. The fill sweeps as a rising horizon: progress = sky loaded.
-const DOME_RADIUS := 8.0
+const DOME_RADIUS := 16.0
+## Height under this fraction of the larger horizontal extent = flat
+## slab — the download fill sweeps horizontally instead of vertically.
+const SWEEP_FLAT_RATIO := 0.3
 
 const PLACE_EXTS := ["glb", "gltf", "fbx", "obj", "tscn", "blend"]
 const HDRI_EXTS := ["hdr", "exr"]
 const MAT_EXTS := ["tres", "res", "material"]
 
+## Auto-exposure for dropped skies — the target mean luminance of the
+## sky's diffuse contribution. HDR panoramas aren't absolutely
+## calibrated (a day sky measures ~2.5 sin-weighted, an overcast one
+## ~0.7), so a raw drop at exposure 1.0 overexposes and every engine
+## leaves the compensation to the user. Here the photographer's
+## exposure step is automated instead: energy = TARGET / mean,
+## attenuate-only — never amplified past 1.0, an evening sky stays an
+## evening sky. 0.5 is where an 18%-gray reference reads as middle
+## gray under the stage's exposure (DaySkyHDRI008B validates at
+## ×0.2 — 0.5 / 2.5).
+const SKY_EXPOSURE_TARGET := 0.5
+const SKY_ENERGY_MIN := 0.02
+## The A2G menu's "Auto-expose dropped skies" switch — default on.
+const SETTING_HDRI_AUTO := "assets2godot/hdri_auto_exposure"
+## The A2G menu's "Sync sun to dropped skies" switch — default on.
+const SETTING_HDRI_SUN := "assets2godot/hdri_sun_sync"
+const PREVIEW_SCENE_PATH := \
+	"res://addons/assets2godot/a2g/a2g_preview_scene.tscn"
+
 var mode := Mode.SCENE
 ## Fallback parent while the real host doesn't exist yet (hidden
 ## parking spot — the overlay still processes for the remote poll).
 var parking: Control
+## INSPECTOR mode: the picker assign button this overlay lives in.
+## Set by the inspector installer before add_child — pinned overlays
+## never auto-discover a host.
+var pinned_host: Control
+## The EditorResourcePicker this overlay serves (INSPECTOR mode).
+var picker: Object
 
 var _ghost: MeshInstance3D
 var _ghost_mat: ShaderMaterial
@@ -95,10 +133,14 @@ var _ghost_dome := false
 var _shader: Shader
 var _status: Label
 var _mat_cache := {}
+var _sky_cache := {}
 var _visuals: Array[Node3D] = []
 var _remote := {}
 var _remote_kind := ""
 var _remote_target: MeshInstance3D
+var _remote_picker: Object
+var _hover_accept := false
+var _remote_surface := -1
 var _remote_point := Vector3.ZERO
 var _remote_wait := 0
 var _import_idle_since := 0
@@ -171,12 +213,22 @@ func _notification(what: int) -> void:
 			# running remote download keeps its pinned box.
 			if _remote.is_empty():
 				_clear_ghost()
+			if _hover_accept:
+				_hover_accept = false
+				queue_redraw()
 		NOTIFICATION_DRAG_BEGIN:
 			_visuals = _collect_visuals()
 			_tri_cache.clear()
+			_tri_surf_cache.clear()
+			_ext_aabb_cache.clear()
 		NOTIFICATION_DRAG_END:
+			if _hover_accept:
+				_hover_accept = false
+				queue_redraw()
 			_visuals.clear()
 			_tri_cache.clear()
+			_tri_surf_cache.clear()
+			_ext_aabb_cache.clear()
 			# A drop pins the ghost for the remote download — same rule as
 			# MOUSE_EXIT: only the hover ghost leaves with the drag.
 			if _remote.is_empty():
@@ -190,18 +242,51 @@ func _process(_dt: float) -> void:
 		_attach_host()
 	if not _remote.is_empty():
 		_poll_remote()
+		if mode == Mode.INSPECTOR:
+			queue_redraw()
 
 
 ## Keeps the overlay parked inside the live host — viewport surface or
 ## FileSystem Tree may be rebuilt by the editor at any time.
 func _attach_host() -> void:
-	var want: Control = find_3d_surface() if mode == Mode.SCENE \
-		else _find_fs_target()
+	var want: Control
+	if pinned_host != null:
+		if not is_instance_valid(pinned_host):
+			# The button died without taking us along — a pinned
+			# overlay must never fall back to viewport discovery.
+			queue_free()
+			return
+		want = pinned_host
+	elif mode == Mode.SCENE:
+		want = find_3d_surface()
+	else:
+		want = _find_fs_target()
 	if want == null:
 		want = parking
-	if want != null and get_parent() != want:
-		reparent(want)
+	if want != null:
+		if get_parent() != want:
+			reparent(want)
+		# Unconditional: a pinned overlay is added straight into its
+		# final parent, so the reparent path never fires for it — and
+		# buttons don't arrange children, leaving it zero-sized.
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+## INSPECTOR-mode self-draw: an orange accept border while a remote
+## material hovers, a progress underline while its download runs —
+## the button is far too small for the viewport's status label.
+func _draw() -> void:
+	if mode != Mode.INSPECTOR:
+		return
+	if not _remote.is_empty():
+		var frac := 0.15
+		if _last_prog >= 0.0:
+			frac = 0.15 + 0.85 * clampf(_last_prog, 0.0, 1.0)
+		draw_rect(Rect2(0.0, size.y - 2.0, size.x * frac, 2.0),
+			Color(1.0, 0.55, 0.2, 0.9))
+	elif _hover_accept:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 0.55, 0.2, 0.85),
+			false, 2.0)
 
 
 # MARK: drop contract
@@ -210,7 +295,18 @@ func _can_drop_data(at: Vector2, data: Variant) -> bool:
 	var kind := _drop_kind(data)
 	if kind == "":
 		_clear_ghost()
+		if _hover_accept:
+			_hover_accept = false
+			queue_redraw()
 		return false
+	if mode == Mode.INSPECTOR:
+		# Only remote material payloads — everything else declines so
+		# the walk reaches the assign button's own (native) handling.
+		var ok := kind == "remote_assign"
+		if ok != _hover_accept:
+			_hover_accept = ok
+			queue_redraw()
+		return ok
 	if mode == Mode.FILESYSTEM:
 		return kind.begins_with("remote")
 	if EditorInterface.get_edited_scene_root() == null:
@@ -218,7 +314,8 @@ func _can_drop_data(at: Vector2, data: Variant) -> bool:
 		# result as the editor's own scene-file drop), so placeable
 		# kinds still accept. No ghost though: it needs a root to hang
 		# from, and assign kinds need a live mesh to hit.
-		if kind in ["remote", "remote_terrain", "remote_hdri", "local_hdri"]:
+		if kind in ["remote", "remote_terrain", "remote_hdri", "local_hdri",
+				"local_sky", "local_place_external"]:
 			return true
 		_clear_ghost()
 		return false
@@ -231,7 +328,9 @@ func _can_drop_data(at: Vector2, data: Variant) -> bool:
 			# Download-only payload — no scene placement, no ghost.
 			_clear_ghost()
 			return false
-		"remote", "remote_hdri", "local_hdri":
+		"local_place_external":
+			_show_ghost(_external_aabb(str(data["files"][0])), hit.get("point"), kind)
+		"remote", "remote_hdri", "local_hdri", "local_sky":
 			_show_ghost(_payload_aabb(data), hit.get("point"), kind)
 		"remote_terrain":
 			_show_ghost(_terrain_aabb(data), hit.get("point"), kind)
@@ -246,6 +345,14 @@ func _can_drop_data(at: Vector2, data: Variant) -> bool:
 
 func _drop_data(at: Vector2, data: Variant) -> void:
 	var kind := _drop_kind(data)
+	if mode == Mode.INSPECTOR:
+		_hover_accept = false
+		queue_redraw()
+		if kind == "remote_assign" and picker != null \
+				and is_instance_valid(picker):
+			_remote_picker = picker
+			_start_remote(data, kind, Vector3.ZERO, null)
+		return
 	if mode == Mode.FILESYSTEM:
 		if kind.begins_with("remote"):
 			_start_download_fs(data)
@@ -257,16 +364,30 @@ func _drop_data(at: Vector2, data: Variant) -> void:
 				_show_status("couldn't create a scene")
 				return
 			var point: Vector3 = hit.get("point", _ghost_bottom())
+			# Shift = all surfaces — resolved HERE, at drop time: the
+			# commit of a remote download fires seconds later, when the
+			# key state no longer reflects the user's intent.
+			_remote_surface = -1 if Input.is_key_pressed(KEY_SHIFT) 				else int(hit.get("surface", -1))
 			_start_remote(data, kind, point, _assign_target(hit.get("node")))
 		"local_assign":
 			var mi := _assign_target(hit.get("node"))
 			var mat := _load_material(str(data["files"][0]))
+			var surf := -1 if Input.is_key_pressed(KEY_SHIFT) 				else int(hit.get("surface", -1))
 			if mi != null and mat != null:
-				_commit_assign(mat, mi)
+				_commit_assign(mat, mi, surf)
+			_clear_ghost()
+		"local_place_external":
+			if _ensure_scene_root():
+				_commit_external_place(str(data["files"][0]).replace("\\", "/"),
+					hit.get("point", _ghost_bottom()))
 			_clear_ghost()
 		"local_hdri":
 			if _ensure_scene_root():
 				_commit_hdri(str(data["files"][0]))
+			_clear_ghost()
+		"local_sky":
+			if _ensure_scene_root():
+				_commit_sky_resource(str(data["files"][0]))
 			_clear_ghost()
 
 
@@ -297,12 +418,24 @@ func _drop_kind(data: Variant) -> String:
 		return "remote"
 	if str(d.get("type", "")) == "files" and d.get("files") is Array \
 			and not d["files"].is_empty():
-		var path := str(d["files"][0])
+		var path := str(d["files"][0]).replace("\\", "/")
 		var ext := path.get_extension().to_lower()
 		if ext in HDRI_EXTS:
 			return "local_hdri"
-		if ext in MAT_EXTS and _is_material_file(path):
-			return "local_assign"
+		if ext in MAT_EXTS:
+			# A downloaded Sky resource (ambientCG ships hdris as a
+			# ready .tres) applies to the scene sky instead of dying
+			# on the material route it doesn't fit.
+			if _is_sky_file(path):
+				return "local_sky"
+			if _is_material_file(path):
+				return "local_assign"
+		# External indexed models (absolute non-res paths) stage into the
+		# project on drop — the editor's own drop path can't touch them.
+		# res:// models stay declined: the native drop instances them.
+		if ext in ["glb", "gltf", "fbx"] and not path.begins_with("res://") \
+				and path.is_absolute_path():
+			return "local_place_external"
 	return ""
 
 
@@ -341,6 +474,70 @@ func _terrain_aabb(data: Variant) -> AABB:
 	return AABB(Vector3(-2.0, 0.0, -2.0), Vector3(4.0, 0.05, 4.0))
 
 
+## Ghost box for an external model file — cached per drag, unit box
+## for fbx/unparseable input. No geometry parsing on the hover path:
+## glTF POSITION accessors carry min/max in the JSON, so merging them
+## across accessors approximates the model's bounds cheaply (node
+## transforms ignored — close enough for a ghost). .glb stores the
+## same JSON as its first chunk.
+func _external_aabb(path: String) -> AABB:
+	path = path.replace("\\", "/")
+	if _ext_aabb_cache.has(path):
+		return _ext_aabb_cache[path]
+	var box := AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE)
+	var parsed := _gltf_bounds(path)
+	if parsed != null:
+		box = parsed
+		for i in 3:
+			box.size[i] = minf(maxf(box.size[i], 0.05), 1000.0)
+	_ext_aabb_cache[path] = box
+	return box
+
+
+## Merged POSITION accessor bounds from a .gltf/.glb's JSON — null
+## when the file can't be read or carries no bounds. Accessors without
+## min/max (normals, uvs) are skipped by presence, so no type check is
+## needed: glTF requires min/max exactly on POSITION.
+static func _gltf_bounds(path: String) -> Variant:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var json_text := ""
+	if path.get_extension().to_lower() == "glb":
+		if f.get_length() < 20 or f.get_32() != 0x46546C67:  # "glTF"
+			f.close()
+			return null
+		f.get_32()  # version
+		f.get_32()  # total length
+		var chunk_len := f.get_32()
+		if f.get_32() != 0x4E4F534A or chunk_len <= 0:  # "JSON"
+			f.close()
+			return null
+		json_text = f.get_buffer(chunk_len).get_string_from_utf8()
+	else:
+		json_text = f.get_as_text()
+	f.close()
+	var data: Variant = JSON.parse_string(json_text)
+	if not data is Dictionary:
+		return null
+	var aabb := AABB()
+	var found := false
+	for acc in data.get("accessors", []):
+		if not acc is Dictionary:
+			continue
+		var mn: Variant = acc.get("min")
+		var mx: Variant = acc.get("max")
+		if mn is Array and mx is Array and mn.size() == 3 and mx.size() == 3:
+			var box := AABB(
+				Vector3(float(mn[0]), float(mn[1]), float(mn[2])),
+				Vector3(float(mx[0]) - float(mn[0]),
+					float(mx[1]) - float(mn[1]),
+					float(mx[2]) - float(mn[2])))
+			aabb = box if not found else aabb.merge(box)
+			found = true
+	return aabb if found else null
+
+
 # MARK: picking — physics first, then the nearest VisualInstance3D
 ## AABB, so collider-less scene assets are still hit (the editor's own
 ## selection works the same way); y=0 is the last resort.
@@ -364,6 +561,10 @@ func _pick_hit(at: Vector2) -> Dictionary:
 	var v := _ray_visuals(origin, far, best)
 	if not v.is_empty():
 		out = v
+	# Note: no collider-shadow recovery here — verified empirically
+	# 2026-11-27: the editor viewport's world_3d is null, the physics
+	# branch above never fires in-editor, so visual triangle picking is
+	# the only mechanism and always carries surface info already.
 	if out.is_empty() and absf(dir.y) > 0.001:
 		var t := -origin.y / dir.y
 		if t > 0.0:
@@ -413,6 +614,13 @@ const MAX_PICK_CANDIDATES := 24
 const MAX_PICK_TRIS := 400000
 
 var _tri_cache := {}
+# Mesh id → per-surface triangle ranges [[start, count, surface]...],
+# parallel to _tri_cache — built in the same pass, read by the hit
+# test for per-surface material drops.
+var _tri_surf_cache := {}
+# Ghost boxes of external model files, per drag — parsing even the
+# cheap JSON header on every mouse-move would stutter the hover.
+var _ext_aabb_cache := {}
 
 
 func _ray_visuals(origin: Vector3, far: Vector3, current_best: float) -> Dictionary:
@@ -453,6 +661,8 @@ func _ray_visuals(origin: Vector3, far: Vector3, current_best: float) -> Diction
 		if h.has("point"):
 			best = h["dist"]
 			out = {"point": h["point"], "node": mi, "dist": h["dist"]}
+			if h.has("surface"):
+				out["surface"] = h["surface"]
 	return out
 
 
@@ -463,16 +673,24 @@ func _mesh_tris(mi: MeshInstance3D) -> PackedVector3Array:
 	var key := mi.mesh.get_instance_id()
 	if not _tri_cache.has(key):
 		var out := PackedVector3Array()
+		# Surface ownership as contiguous [start_tri, count, surface]
+		# ranges — surfaces are appended in order, so a per-triangle
+		# array (a 400k-entry copy of the same three integers) is pure
+		# waste: same lookup correctness, ~zero memory, no fill loop.
+		var ranges := []
 		for s in mi.mesh.get_surface_count():
 			var arr := mi.mesh.surface_get_arrays(s)
 			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			var base: int = out.size() / 3
 			if idx.is_empty():
 				out.append_array(verts)
 			else:
 				for j in idx:
 					out.append(verts[j])
+			ranges.append([base, out.size() / 3 - base, s])
 		_tri_cache[key] = out
+		_tri_surf_cache[key] = ranges
 	return _tri_cache[key]
 
 
@@ -491,6 +709,7 @@ func _mesh_hit(mi: MeshInstance3D, origin: Vector3, far: Vector3,
 	var best_p: Variant = null
 	var best_d := best
 	var tested := 0
+	var best_tri := -1
 	for i in range(0, tris.size() - 2, 3):
 		var p: Variant = Geometry3D.segment_intersects_triangle(o, f,
 			tris[i], tris[i + 1], tris[i + 2])
@@ -500,12 +719,20 @@ func _mesh_hit(mi: MeshInstance3D, origin: Vector3, far: Vector3,
 			if d < best_d:
 				best_d = d
 				best_p = wp
+				best_tri = i / 3
 		tested += 1
 		if tested >= budget:
 			break
 	if best_p == null:
 		return {"tested": tested}
-	return {"point": best_p, "dist": best_d, "tested": tested}
+	var out := {"point": best_p, "dist": best_d, "tested": tested}
+	var ranges: Array = _tri_surf_cache.get(mi.mesh.get_instance_id(), [])
+	if best_tri >= 0:
+		for r in ranges:
+			if best_tri >= r[0] and best_tri < r[0] + r[1]:
+				out["surface"] = r[2]
+				break
+	return out
 
 
 ## The MeshInstance3D an assign drop would touch: the hit itself, or a
@@ -580,8 +807,16 @@ func _ensure_ghost(kind: String) -> void:
 	# in-tree ghost snapshot can otherwise win a pick and swallow the
 	# very material being assigned.
 	_ghost.set_meta(&"a2g_no_drop", true)
-	_ghost_dome = kind.ends_with("hdri")
-	_ghost.mesh = SphereMesh.new() if _ghost_dome else BoxMesh.new()
+	_ghost_dome = kind.ends_with("hdri") or kind == "local_sky"
+	if _ghost_dome:
+		# Hemisphere, not sphere: the dome rests its rim on the ground,
+		# so no geometry exists below the horizon — the fill never
+		# wastes half the progress range underground.
+		var sm := SphereMesh.new()
+		sm.is_hemisphere = true
+		_ghost.mesh = sm
+	else:
+		_ghost.mesh = BoxMesh.new()
 	_ghost_mat = ShaderMaterial.new()
 	_ghost_mat.shader = _shader
 	_ghost.material_override = _ghost_mat
@@ -637,7 +872,7 @@ func _equator_mesh() -> ImmediateMesh:
 ## dome centered on the hit (the sky is global — the point only
 ## anchors WHERE the horizon line shows).
 func _show_ghost(box: AABB, at: Variant, kind: String) -> void:
-	var dome := kind.ends_with("hdri")
+	var dome := kind.ends_with("hdri") or kind == "local_sky"
 	if _ghost != null and _ghost_dome != dome:
 		_clear_ghost()
 	_ensure_ghost(kind)
@@ -648,7 +883,12 @@ func _show_ghost(box: AABB, at: Variant, kind: String) -> void:
 	var sc: Vector3
 	if dome:
 		pos = at
-		sc = Vector3.ONE * DOME_RADIUS * 2.0
+		# Sky-scale, not object-scale: the radius grows with the
+		# camera's distance so the dome reads as the environment it
+		# will become (and the camera stays inside it), never as a
+		# small bubble floating in the scene.
+		var radius := maxf(DOME_RADIUS, _cam_distance(pos) * 1.25)
+		sc = Vector3.ONE * radius * 2.0
 	elif assign:
 		pos = box.get_center()
 		sc = box.size * 1.03
@@ -659,22 +899,73 @@ func _show_ghost(box: AABB, at: Variant, kind: String) -> void:
 		sc[i] = maxf(sc[i], 0.05)
 	_ghost.global_position = pos
 	_ghost.scale = sc
-	var place := kind == "remote" or kind == "remote_terrain"
+	var place := kind in ["remote", "remote_terrain", "local_place_external"]
 	var fill := PLACE_COLOR if place else \
 		HDRI_COLOR if dome else ASSIGN_COLOR
 	var empty := PLACE_EMPTY if place else \
 		HDRI_EMPTY if dome else ASSIGN_EMPTY
 	_ghost_mat.set_shader_parameter("fill_col", fill)
 	_ghost_mat.set_shader_parameter("empty_col", empty)
-	# Unit meshes normalize over local height 1 — dims_y = 1 gives the
-	# dome an exactly linear bottom-to-top fill; the box keeps its
-	# legacy scale-based sweep.
-	_ghost_mat.set_shader_parameter("dims_y", 1.0 if dome else sc.y)
+	# Sweep: vertical bottom-to-top for everything upright — but a
+	# flat slab (terrain plane, ground-cover map set, floor-like pad)
+	# has almost no height for the fill to climb, so it sweeps
+	# horizontally instead, front-to-back away from the camera.
+	var dir := Vector3(0.0, 1.0, 0.0)
+	if not dome and sc.y < SWEEP_FLAT_RATIO * maxf(sc.x, sc.z):
+		dir = _horizontal_sweep_dir(pos, sc)
+	# Both unit meshes (box, sphere) span ±0.5 per local axis — the
+	# fill coordinate is exactly linear when sweep_span is the
+	# projected range of the mesh along dir.
+	var span := absf(dir.x) + absf(dir.y) + absf(dir.z)
+	var offset := 0.5
+	if dome:
+		# Horizon-to-zenith: the hemisphere's local y runs 0 at the
+		# rim to 0.5 at the top, so span 0.5 + offset 0 maps progress
+		# exactly onto the visible sky — no half-range sunk underground.
+		span = 0.5
+		offset = 0.0
+	_ghost_mat.set_shader_parameter("sweep_dir", dir)
+	_ghost_mat.set_shader_parameter("sweep_span", span)
+	_ghost_mat.set_shader_parameter("sweep_offset", offset)
 	# Drag-phase ghost: local payloads get the filled "ready" box,
 	# remote ones only the wireframe — the fill then reads as literal
 	# download progress instead of a 100% box for everything.
 	_ghost_mat.set_shader_parameter("progress",
 		1.0 if _remote.is_empty() and not kind.begins_with("remote") else 0.0)
+
+
+## Horizontal camera distance to a point — the dome-radius input.
+func _cam_distance(pos: Vector3) -> float:
+	var vp := EditorInterface.get_editor_viewport_3d(0)
+	if vp == null or vp.get_camera_3d() == null:
+		return 0.0
+	return (pos - vp.get_camera_3d().global_position).length()
+
+
+## View-axis horizontal direction for flat-slab sweeps: the fill
+## travels exactly along the screen's depth axis — the camera forward
+## projected onto the ground plane — so the wipe reads straight
+## front-to-back no matter where the slab sits in the frame (the
+## camera-to-object direction it replaces looked diagonal for any
+## off-center drop). A near-overhead camera degenerates that
+## projection — there screen-up IS the depth read, so the camera's
+## up vector takes over; both failing means a horizontal view with a
+## missing camera, and the box's longer horizontal axis is the last
+## resort.
+func _horizontal_sweep_dir(_pos: Vector3, sc: Vector3) -> Vector3:
+	var dir := Vector3.ZERO
+	var vp := EditorInterface.get_editor_viewport_3d(0)
+	if vp != null:
+		var cam := vp.get_camera_3d()
+		if cam != null:
+			dir = -cam.global_transform.basis.z
+			dir.y = 0.0
+			if dir.length() < 0.1:
+				dir = cam.global_transform.basis.y
+				dir.y = 0.0
+	if dir.length() < 0.1:
+		dir = Vector3(1.0, 0.0, 0.0) if sc.x >= sc.z else Vector3(0.0, 0.0, 1.0)
+	return dir.normalized()
 
 
 func _ghost_bottom() -> Vector3:
@@ -693,6 +984,13 @@ func _clear_ghost() -> void:
 
 func _show_status(text: String) -> void:
 	if _status == null:
+		return
+	if mode == Mode.INSPECTOR:
+		# The label is viewport-scale UI anchored inside a tiny button —
+		# children draw unclipped (clip_children defaults DISABLED), so
+		# it would overflow across the inspector. The underline/border
+		# in _draw is the picker-mode feedback channel.
+		_status.hide()
 		return
 	_style_status()
 	_status.text = text.to_upper()
@@ -875,6 +1173,7 @@ func _reset_remote() -> void:
 	_remote = {}
 	_remote_kind = ""
 	_remote_target = null
+	_remote_picker = null
 	_remote_wait = 0
 	_import_idle_since = 0
 	_import_nudged = false
@@ -1010,15 +1309,61 @@ func _commit_remote_place(dir: String, point: Vector3) -> void:
 	_commit_add(node, root, "Drop %s" % node.name, at)
 
 
+## External indexed model dropped into the scene: stage-copy into
+## res://imported_assets/ first (the project must stay portable —
+## instancing straight off the external path would break on any other
+## machine), then place like a remote drop. instantiate_placeable raw-
+## parses the staged copy, so placement doesn't wait for the import;
+## scene_file_path points at the res:// path and the node becomes a
+## real instance once the scan's import lands. Skip-identical staging
+## makes repeat drops cost nothing.
+func _commit_external_place(path: String, point: Vector3) -> void:
+	if not FileAccess.file_exists(path):
+		_show_status("file not found: %s" % path.get_file())
+		return
+	var res := A2GUI.stage_files([{"path": path}])
+	if res["staged"].is_empty():
+		var err := str(res["failed"][0]["error"]) if not res["failed"].is_empty() 			else "staging failed"
+		_show_status(err)
+		return
+	var dst: String = res["staged"][0]["dst"]
+	var node := A2GUI.instantiate_placeable(dst)
+	if node == null:
+		_show_status("could not instantiate %s" % dst.get_file())
+		return
+	node.name = dst.get_file().get_basename().validate_node_name()
+	var aabb := A2GUI.world_aabb(node)
+	var at := point - Vector3(aabb.get_center().x,
+		aabb.position.y, aabb.get_center().z)
+	var root := EditorInterface.get_edited_scene_root()
+	_commit_add(node, root, "Drop %s" % node.name, at)
+	# The import must land for the instance to resolve — stage_files
+	# deliberately doesn't scan (batch callers write .import params
+	# first); a single dropped file scans straight away.
+	EditorInterface.get_resource_filesystem().scan()
+
+
 func _commit_remote_assign(dir: String) -> void:
 	var mat := _scan_material(dir)
 	if mat == null:
 		_abort_remote("no material resource in download")
 		return
+	if _remote_picker != null and is_instance_valid(_remote_picker):
+		_commit_picker_assign(mat, _remote_picker)
+		return
 	if _remote_target == null:
 		_abort_remote("no mesh under the drop point")
 		return
-	_commit_assign(mat, _remote_target)
+	_commit_assign(mat, _remote_target, _remote_surface)
+
+
+## Inspector target: write the material into the picker's slot.
+## set_edited_resource does NOT emit resource_changed (verified in
+## editor_resource_picker.cpp) — the undoable write-through into the
+## inspected object only happens when the signal fires, so emit it.
+func _commit_picker_assign(mat: Material, p: Object) -> void:
+	p.set("edited_resource", mat)
+	p.emit_signal(&"resource_changed", mat)
 
 
 ## Map-set drops place a textured plane — a shipped .tres when the
@@ -1183,7 +1528,7 @@ func _scissor_or_blend(mat: StandardMaterial3D, mid_frac: float) -> void:
 
 
 ## Textures bind res://-imported when the scan already ran, raw
-## Image.load otherwise — the same dual-path _load_hdri uses.
+## Image.load otherwise — the same dual-path _sky_texture uses.
 func _load_tex(path: String) -> Texture2D:
 	var p := path if path.begins_with("res://") \
 		else ProjectSettings.localize_path(path)
@@ -1225,16 +1570,26 @@ func _own_tree(node: Node, scene_root: Node) -> void:
 		_own_tree(c, scene_root)
 
 
-## Material onto a mesh: every surface override when the mesh has
-## surfaces, material_override otherwise — a drop on the object means
-## the whole object.
-func _commit_assign(mat: Material, mi: MeshInstance3D) -> void:
+## Material onto a mesh. With a known hit surface only that surface
+## takes the override — the triangle hit test carries it through, so a
+## multi-material object is painted exactly where the drop landed.
+## surface < 0 (no triangle hit — AABB/collider picks — or Shift held)
+## means the whole object: every surface override when the mesh has
+## surfaces, material_override otherwise.
+## surface >= 0 writes only that override slot; -1 writes all of
+## them. Callers resolve Shift at drop time — reading the key here
+## would sample commit time, wrong for deferred remote downloads.
+func _commit_assign(mat: Material, mi: MeshInstance3D, surface: int = -1) -> void:
 	var ur := EditorInterface.get_editor_undo_redo()
 	var count := mi.get_surface_override_material_count()
 	var mat_name := mat.resource_name if not mat.resource_name.is_empty() \
 		else "Material"
 	ur.create_action("Assign %s" % mat_name)
-	if count > 0:
+	if surface >= 0 and surface < count:
+		ur.add_do_method(mi, "set_surface_override_material", surface, mat)
+		ur.add_undo_method(mi, "set_surface_override_material", surface,
+			mi.get_surface_override_material(surface))
+	elif count > 0:
 		for i in count:
 			ur.add_do_method(mi, "set_surface_override_material", i, mat)
 			ur.add_undo_method(mi, "set_surface_override_material", i,
@@ -1245,30 +1600,81 @@ func _commit_assign(mat: Material, mi: MeshInstance3D) -> void:
 	ur.commit_action()
 
 
-## HDRI → scene sky: an existing WorldEnvironment keeps its Environment
-## (only the sky/panorama swaps, plus background_mode if it isn't SKY);
-## without one a full WorldEnvironment+Environment+Sky is added — both
-## as one undoable action.
+## HDRI → scene sky: decode once, measure for auto-exposure, then the
+## shared sky commit. The texture builds from the same decode — a
+## second read of a 2K EXR is the cost this ordering avoids.
 func _commit_hdri(path: String) -> void:
-	var tex := _load_hdri(path)
+	var img := _decode_sky_image(path)
+	var tex: Texture2D = null
+	if img != null:
+		tex = _sky_texture_from_image(img)
+	elif ResourceLoader.exists(path):
+		# Undecodable payload — the imported resource is the fallback,
+		# same as _sky_texture's tail.
+		var res := ResourceLoader.load(path)
+		if res is Texture2D:
+			tex = res
 	if tex == null:
 		push_warning("Assets2Godot drop: can't load %s as a texture." % path.get_file())
 		return
+	var psm := PanoramaSkyMaterial.new()
+	psm.panorama = tex
+	_commit_sky_material(psm, img, "Set HDRI sky")
+
+
+## A downloaded Sky resource (ambientCG ships hdris as a ready-made
+## <asset>_2K.tres) → scene sky. The material is reused as-is — it
+## already references the imported panorama, so nothing decodes and
+## no image copy ever embeds into the saved scene.
+func _commit_sky_resource(path: String) -> void:
+	var p := path if path.begins_with("res://") \
+		else ProjectSettings.localize_path(path)
+	var res := ResourceLoader.load(p)
+	if not res is Sky:
+		return
+	var sm: Material = (res as Sky).sky_material
+	if sm == null:
+		return
+	# The measurement reads the imported texture back — lossless HDR
+	# imports keep the float values the raw decode would have.
+	var img: Image = null
+	var psm := sm as PanoramaSkyMaterial
+	if psm != null and psm.panorama != null:
+		img = psm.panorama.get_image()
+	_commit_sky_material(sm, img, "Set sky")
+
+
+## Sky material → scene sky: an existing WorldEnvironment keeps its
+## Environment (only the sky/material swaps, plus background_mode if
+## it isn't SKY); without one a full WorldEnvironment+Environment+Sky
+## is added — both as one undoable action. Auto-exposure rides in the
+## same action when the switch is on and [param img] measured: the
+## preview stage's sky_energy export when the target env lives in the
+## stage (its setter propagates and the panel's slider shows it —
+## writing the env directly would kip back at the next export touch),
+## the env's background_energy_multiplier otherwise.
+func _commit_sky_material(sky_mat: Material, img: Image, action: String) -> void:
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return
+	var auto := hdri_auto_exposure() and img != null
+	var energy := _sky_energy_norm(img) if auto else 1.0
 	var ur := EditorInterface.get_editor_undo_redo()
-	ur.create_action("Set HDRI sky")
-	var psm := PanoramaSkyMaterial.new()
-	psm.panorama = tex
+	ur.create_action(action)
 	var we := _find_world_env(root)
+	# Null only when no WorldEnvironment exists yet — the created one
+	# is parentless at build time, which reads as foreign either way;
+	# the real stage always ships its own, so this is exact in practice.
+	var stage := _preview_stage_of(we) if we != null else null
 	if we == null:
 		var sky := Sky.new()
-		sky.sky_material = psm
+		sky.sky_material = sky_mat
 		var env := Environment.new()
 		env.sky = sky
 		env.background_mode = Environment.BG_SKY
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		if auto:
+			env.background_energy_multiplier = energy
 		we = WorldEnvironment.new()
 		we.name = "WorldEnvironment"
 		we.environment = env
@@ -1280,11 +1686,13 @@ func _commit_hdri(path: String) -> void:
 		var env := we.environment
 		if env == null:
 			var sky := Sky.new()
-			sky.sky_material = psm
+			sky.sky_material = sky_mat
 			env = Environment.new()
 			env.sky = sky
 			env.background_mode = Environment.BG_SKY
 			env.tonemap_mode = Environment.TONE_MAPPER_AGX
+			if auto:
+				env.background_energy_multiplier = energy
 			ur.add_do_property(we, "environment", env)
 			ur.add_do_reference(env)
 			ur.add_undo_property(we, "environment", null)
@@ -1292,18 +1700,85 @@ func _commit_hdri(path: String) -> void:
 			var sky := env.sky
 			if sky == null:
 				sky = Sky.new()
-				sky.sky_material = psm
+				sky.sky_material = sky_mat
 				ur.add_do_property(env, "sky", sky)
 				ur.add_do_reference(sky)
 				ur.add_undo_property(env, "sky", null)
 			else:
-				ur.add_do_property(sky, "sky_material", psm)
-				ur.add_do_reference(psm)
+				ur.add_do_property(sky, "sky_material", sky_mat)
+				ur.add_do_reference(sky_mat)
 				ur.add_undo_property(sky, "sky_material", sky.sky_material)
-			if env.background_mode != Environment.BG_SKY:
+			if stage != null:
+				# Dropping a sky means seeing it — the checkbox the
+				# user unchecked for the previous look stays honest
+				# through the undo instead of hiding the fresh drop.
+				if not bool(stage.get(&"activate_sky")):
+					ur.add_do_property(stage, &"activate_sky", true)
+					ur.add_undo_property(stage, &"activate_sky", false)
+				if auto:
+					ur.add_do_property(stage, &"sky_energy", energy)
+					ur.add_undo_property(stage, &"sky_energy",
+						stage.get(&"sky_energy"))
+			elif env.background_mode != Environment.BG_SKY:
 				ur.add_do_property(env, "background_mode", Environment.BG_SKY)
 				ur.add_undo_property(env, "background_mode", env.background_mode)
+			if auto and stage == null:
+				ur.add_do_property(env, "background_energy_multiplier", energy)
+				ur.add_undo_property(env, "background_energy_multiplier",
+					env.background_energy_multiplier)
+	# Sun sync rides the same action. Stage: rotate the stage's own
+	# Sun onto the panorama's disc — eager basis, property-undo, so
+	# the previous rotation restores exactly (diffuse skies fall back
+	# to home inside _sun_basis_for). Foreign scenes: IBL alone
+	# cannot cast shadows, so a directional light is added when the
+	# scene has none — an existing one is the user's own lighting
+	# design and stays untouched.
+	if img != null and hdri_sun_sync():
+		if stage != null:
+			var sun := stage.get_node_or_null(^"Sun") as Node3D
+			if sun != null and stage.has_method("_sun_basis_for"):
+				var target: Basis = stage.call("_sun_basis_for", img)
+				if target != sun.basis:
+					ur.add_do_property(sun, "basis", target)
+					ur.add_undo_property(sun, "basis", sun.basis)
+		elif _find_directional(root) == null:
+			var dir := _sky_sun_direction(img)
+			if dir != Vector3.ZERO:
+				var sun := DirectionalLight3D.new()
+				sun.name = "Sun"
+				sun.shadow_enabled = true
+				var up := Vector3.FORWARD if absf(dir.y) > 0.99 \
+					else Vector3.UP
+				# Emission runs along the light's -Z, photons travel
+				# sun→scene.
+				sun.basis = Basis.looking_at(-dir, up)
+				ur.add_do_method(root, "add_child", sun)
+				ur.add_do_method(self, "_own_tree", sun, root)
+				ur.add_do_reference(sun)
+				ur.add_undo_method(root, "remove_child", sun)
 	ur.commit_action()
+	if auto and energy < 0.999:
+		print("A2G: sky auto-exposed to energy %.2f (measured mean luminance %.2f) — toggle in ⋮ › Auto-expose dropped skies"
+			% [energy, _sky_mean_luminance(img)])
+
+
+## The preview-stage instance owning a WorldEnvironment, null when
+## the env belongs to the scene itself. Both forms carry the scene
+## path: the open preview tab IS the scene, the injected copy its
+## instance.
+func _preview_stage_of(we: WorldEnvironment) -> Node:
+	var p: Node = we.get_parent()
+	while p != null:
+		if p.scene_file_path == PREVIEW_SCENE_PATH:
+			return p
+		p = p.get_parent()
+	return null
+
+
+func _find_directional(root: Node) -> DirectionalLight3D:
+	for c in root.find_children("*", "DirectionalLight3D", true, false):
+		return c
+	return null
 
 
 func _find_world_env(root: Node) -> WorldEnvironment:
@@ -1367,29 +1842,49 @@ func _is_material_file(path: String) -> bool:
 	return _mat_cache[path]
 
 
-## Raw decode FIRST: the importer's default preset VRAM-compresses
-## panoramas into low-quality BC6H — banding + clipped highlights,
-## the JPEG look. A fresh .hdr/.exr decode keeps the full float
-## range the sky needs for IBL; the imported resource is fallback
-## only (e.g. a payload Image can't decode but an older import can).
-func _load_hdri(path: String) -> Texture2D:
-	return _sky_texture(path)
+## Cached like the material probe — _drop_kind re-asks on every drag
+## frame, and the ResourceLoader cache makes the repeat cheap.
+func _is_sky_file(path: String) -> bool:
+	if not _sky_cache.has(path):
+		_sky_cache[path] = ResourceLoader.load(path) is Sky
+	return _sky_cache[path]
 
 
-## Renderer-adaptive panorama texture. Forward+/Mobile want the real
-## HDR floats; the Compatibility renderer has no HDR pipeline (the
-## sky path expects sRGB LDR — issue #83788), so there a decoded
-## HDR is tonemapped + sRGB-encoded to LDR first. That reproduces
-## the provider's preview look instead of dark mids + clipped sky.
-static func _sky_texture(path: String) -> Texture2D:
+## Raw-decode a panorama file — null when the payload won't decode.
+## The commit measures and builds its texture from this one decode.
+## Raw decode FIRST is deliberate: the importer's default preset
+## VRAM-compresses panoramas into low-quality BC6H — banding +
+## clipped highlights, the JPEG look. A fresh .hdr/.exr decode keeps
+## the full float range the sky needs for IBL.
+static func _decode_sky_image(path: String) -> Image:
 	var fs := path if not path.begins_with("res://") \
 		else ProjectSettings.globalize_path(path)
 	var img := Image.new()
 	if img.load(fs) == OK:
-		if RenderingServer.get_current_rendering_method() \
-				== "gl_compatibility":
-			return _compat_sky_tex(img)
-		return ImageTexture.create_from_image(img)
+		return img
+	return null
+
+
+## Renderer-adaptive texture from an already-decoded panorama.
+## Forward+/Mobile want the real HDR floats; the Compatibility
+## renderer has no HDR pipeline (the sky path expects sRGB LDR —
+## issue #83788), so there the HDR is tonemapped + sRGB-encoded to
+## LDR first. That reproduces the provider's preview look instead of
+## dark mids + clipped sky.
+static func _sky_texture_from_image(img: Image) -> Texture2D:
+	if RenderingServer.get_current_rendering_method() \
+			== "gl_compatibility":
+		return _compat_sky_tex(img)
+	return ImageTexture.create_from_image(img)
+
+
+## Path wrapper over decode + build — the imported resource is the
+## fallback only (a payload Image can't decode but an older import
+## can).
+static func _sky_texture(path: String) -> Texture2D:
+	var img := _decode_sky_image(path)
+	if img != null:
+		return _sky_texture_from_image(img)
 	if ResourceLoader.exists(path):
 		var res := ResourceLoader.load(path)
 		if res is Texture2D:
@@ -1397,10 +1892,136 @@ static func _sky_texture(path: String) -> Texture2D:
 	return null
 
 
+## The shared 64×32 RGBF probe every panorama statistic derives
+## from. Downscale by repeated halving first — a straight bilinear
+## resize samples sparsely at these ratios and loses the sun disc's
+## energy, while bilinear at 2:1 is a close box filter.
+static func _sky_probe(img: Image) -> Image:
+	var small := img.duplicate() as Image
+	if small == null:
+		return null
+	small.convert(Image.FORMAT_RGBF)
+	var halvings := 0
+	while small.get_width() > 128 and halvings < 6:
+		small.resize(maxi(small.get_width() / 2, 1),
+			maxi(small.get_height() / 2, 1), Image.INTERPOLATE_BILINEAR)
+		halvings += 1
+	if small.get_width() != 64 or small.get_height() != 32:
+		small.resize(64, 32, Image.INTERPOLATE_BILINEAR)
+	return small
+
+
+## The diffuse-lighting mean luminance of an equirect panorama —
+## what the sky's IBL actually pumps into the scene. Rows are
+## sin(θ)-weighted: the projection compresses the poles, but solid
+## angle is what diffuse convolution integrates.
+static func _sky_mean_luminance(img: Image) -> float:
+	var small := _sky_probe(img)
+	if small == null:
+		return 0.0
+	var sum := 0.0
+	var wsum := 0.0
+	for y in 32:
+		var w := sin((float(y) + 0.5) / 32.0 * PI)
+		for x in 64:
+			var c := small.get_pixel(x, y)
+			sum += (c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722) * w
+		wsum += w * 64.0
+	return sum / maxf(wsum, 0.0001)
+
+
+## Peak-to-mean ratio a panorama must show before its brightest
+## cluster counts as a sun disc. Sunny skies measure ~6.5 on the
+## downsized probe image (downsampling smears the disc, the raw
+## ratio is far higher); overcast and indoor skies stay diffuse.
+const SUN_PEAK_RATIO := 4.0
+
+
+## Direction towards the dominant light source in a panorama —
+## the sun disc when there is one. The brightest cluster is found
+## on the same downsized probe the luminance measurement uses,
+## then centroided luminance-weighted (x circular, the panorama
+## wraps). Returns Vector3.ZERO for diffuse skies without a peak
+## — normalized directions never are. Pixel→direction uses the
+## equirect inverse (v=0 zenith, u=0.5 towards +Z); azimuth
+## handedness verified against the rendered sky.
+static func _sky_sun_direction(img: Image) -> Vector3:
+	var small := _sky_probe(img)
+	if small == null:
+		return Vector3.ZERO
+	var peak := 0.0
+	var mean := 0.0
+	var lums: PackedFloat32Array = PackedFloat32Array()
+	lums.resize(64 * 32)
+	for y in 32:
+		for x in 64:
+			var c := small.get_pixel(x, y)
+			var lum: float = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+			lums[y * 64 + x] = lum
+			mean += lum
+			peak = maxf(peak, lum)
+	mean /= 64.0 * 32.0
+	if peak < mean * SUN_PEAK_RATIO:
+		return Vector3.ZERO
+	# Centroid the sun cluster — pixels clearly above the diffuse
+	# level, weighted by their excess. X is circular: a sun at the
+	# wrap edge must not smear across the whole panorama.
+	var floor_lum := mean * 2.0
+	var wsum := 0.0
+	var sin_x := 0.0
+	var cos_x := 0.0
+	var sum_y := 0.0
+	for y in 32:
+		for x in 64:
+			var w := maxf(lums[y * 64 + x] - floor_lum, 0.0)
+			if w <= 0.0:
+				continue
+			wsum += w
+			var a := (float(x) + 0.5) / 64.0 * TAU
+			sin_x += sin(a) * w
+			cos_x += cos(a) * w
+			sum_y += y * w
+	if wsum <= 0.0:
+		return Vector3.ZERO
+	# a = (x+0.5)/64·TAU per pixel center and theta = a − π collapse
+	# the pixel units out — the circular-mean angle converts directly.
+	var theta := atan2(sin_x, cos_x) - PI
+	var cy := sum_y / wsum
+	var phi := (cy + 0.5) / 32.0 * PI
+	return Vector3(sin(phi) * sin(theta), cos(phi),
+		sin(phi) * cos(theta)).normalized()
+
+
+## The exposure-compensated energy for a dropped sky — see
+## SKY_EXPOSURE_TARGET. Attenuate-only: dark skies keep 1.0 rather
+## than being amplified past their authored energy.
+static func _sky_energy_norm(img: Image) -> float:
+	return clampf(SKY_EXPOSURE_TARGET / maxf(_sky_mean_luminance(img), 0.0001),
+		SKY_ENERGY_MIN, 1.0)
+
+
+## The A2G menu's auto-exposure switch — default on.
+static func hdri_auto_exposure() -> bool:
+	var es := EditorInterface.get_editor_settings()
+	if es and es.has_setting(SETTING_HDRI_AUTO):
+		return bool(es.get_setting(SETTING_HDRI_AUTO))
+	return true
+
+
+static func hdri_sun_sync() -> bool:
+	var es := EditorInterface.get_editor_settings()
+	if es and es.has_setting(SETTING_HDRI_SUN):
+		return bool(es.get_setting(SETTING_HDRI_SUN))
+	return true
+
+
 ## Half-res tonemap bake for gl_compatibility — the sky is
 ## low-frequency, half size is invisible in practice and keeps the
-## per-pixel curve pass around a second for a 2K source.
-static func _compat_sky_tex(img: Image) -> Texture2D:
+## per-pixel curve pass around a second for a 2K source. Works on a
+## duplicate: convert/resize mutate in place, and the caller's image
+## is the auto-exposure measurement input — it must survive intact.
+static func _compat_sky_tex(src: Image) -> Texture2D:
+	var img := src.duplicate() as Image
 	img.convert(Image.FORMAT_RGBF)
 	img.resize(img.get_width() / 2, img.get_height() / 2)
 	var px: PackedFloat32Array = img.get_data().to_float32_array()
