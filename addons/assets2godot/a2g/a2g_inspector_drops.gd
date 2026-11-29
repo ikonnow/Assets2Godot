@@ -18,6 +18,7 @@ extends Control
 ## under the editor base control by the plugin.
 
 const A2GSceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
+const SCENE_DROP_PATH := "res://addons/assets2godot/a2g/a2g_scene_drop.gd"
 
 ## Frames between inspector rescans - cheap tree walk, but constant.
 const RESCAN_FRAMES := 45
@@ -28,6 +29,13 @@ var _tick := 0
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process(true)
+
+
+func _exit_tree() -> void:
+	# The scanner and its overlays live in editor-owned controls, not in
+	# the plugin's own subtree — plugin shutdown only stays clean when the
+	# scanner takes its dynamic children with it.
+	remove_all()
 
 
 func _process(_dt: float) -> void:
@@ -61,6 +69,33 @@ static func scan() -> int:
 	return installed_count
 
 
+## Removes every overlay this scanner can have installed. Called on
+## scanner teardown; queue_free keeps editor teardown safe even when the
+## inspector itself is already partially dismantled.
+static func remove_all() -> int:
+	var insp: Control = EditorInterface.get_inspector()
+	if insp == null:
+		return 0
+	var removed := 0
+	for n in insp.find_children("*", "Control", true, false):
+		if _is_drop_overlay(n):
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)
+			n.queue_free()
+			removed += 1
+	return removed
+
+
+## Script-resource comparison by path, not object identity — an editor
+## script reload can otherwise make a live overlay look foreign and cause
+## duplicate installs.
+static func _is_drop_overlay(n: Object) -> bool:
+	if not n is Control:
+		return false
+	var s: Script = n.get_script()
+	return s != null and s.resource_path == SCENE_DROP_PATH
+
+
 ## The assign button is the one Button child laid out to expand -
 ## the edit/menu companions stay fixed-width (verified live: flags 3
 ## vs 1 on a MeshInstance3D's material pickers).
@@ -73,6 +108,6 @@ static func assign_button_of(pckr: Control) -> Button:
 
 static func has_overlay(btn: Button) -> bool:
 	for c in btn.get_children():
-		if c is Control and c.get_script() == A2GSceneDrop:
+		if _is_drop_overlay(c):
 			return true
 	return false
