@@ -7,7 +7,7 @@ extends Node3D
 ## ASSET ITSELF, never a thumbnail: scene instance > .tres/mesh >
 ## HDRI→unshaded panorama ball > assembled PBR material ball > label.
 ## Downloads may sit unimported or .gdignored (the GUI bulk-import
-## crash surface — see AGENTS.md), so every read is dual-path:
+## crash surface), so every read is dual-path:
 ## load() when ResourceLoader exists, else raw GLTFDocument/Image.load.
 
 @export var provider := ""
