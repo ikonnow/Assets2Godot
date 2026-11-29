@@ -5,6 +5,58 @@
 This fork continues the Blendkit for Godot lineage under the Assets2Godot
 name. Entries below `0.8.0` are upstream history, kept for reference.
 
+## 0.10.0 - 2026-11-29
+
+### Added
+
+- **External library models drag straight into the scene**: indexed
+  assets outside the project now travel as native file drags, stage
+  into `res://imported_assets/` with their glTF companions (`.bin` and
+  referenced textures, relative layout preserved), and instantiate
+  through the import-safe path once Godot has imported them.
+- **Inspector material slots accept drops**: material cards can be
+  dropped directly into material-typed `EditorResourcePicker` slots.
+  The overlay stays inside the picker's assign button, shows hover and
+  progress feedback, writes through `edited_resource` as one undoable
+  assignment, and leaves native picker behavior untouched for
+  everything else.
+- **Preview-stage sky controls**: `SkyAuto` mirrors the auto-exposure
+  setting, diffuse skies without a dominant sun disc fall back to the
+  stage sun, and ground tiling pairs the slider with a typeable value
+  field whose range grows instead of trapping typed values.
+- **glTF transmission glass**: `KHR_materials_transmission` converts at
+  import time into transparent glass materials with subtle refraction,
+  including files that declare the extension as required. Metallic
+  surfaces stay opaque as the glTF spec requires, so brushed-metal
+  frames don't turn transparent while lenses and panes keep their
+  glass. Materials without transmission are untouched, and an editor
+  setting opts out.
+
+### Changed
+
+- **Material assignment is surface-aware**: triangle picking carries
+  the mesh surface index, so a material drop paints exactly the surface
+  under the cursor. Shift-drop paints all surfaces — even when a remote
+  download finishes seconds after the drop began.
+- **Download ghosts read as the asset shape**: flat slabs fill
+  horizontally along the camera direction, upright models fill
+  bottom-to-top, and HDRI loads rise as a sky hemisphere from the
+  horizon to the zenith.
+- **Menus follow context and editor scale**: file-browser fine-tuning
+  rows only appear on the A2G organization surface, the texture-format
+  row only appears on provider tabs, and section headings use
+  theme-scaled type instead of hardcoded pixels.
+
+### Fixed
+
+- **Daemon startup survives Windows port ranges**: candidate ports are
+  probed with a real bind test, occupied and unbindable ports are
+  skipped, a silent daemon falls through to the next candidate instead
+  of hanging for half a minute, and the working port persists for the
+  next session.
+- **Card drags no longer trigger the details popup**: popups open on
+  release without a drag, and starting a drag clears the press state.
+
 ## 0.9.1 - 2026-11-18
 
 ### Fixed
