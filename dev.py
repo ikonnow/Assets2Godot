@@ -907,7 +907,7 @@ parser_launch_status = subparsers.add_parser(
     description=(
         "GET every publicly reachable launch endpoint and print a status\n"
         "table. Pending/moderated channels report HTTP state only —\n"
-        "auth-gated dashboards are tracked in AGENTS.md."
+        "auth-gated dashboards require manual checks."
     ),
     formatter_class=NiceHelpFormatter,
 )
