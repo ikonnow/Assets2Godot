@@ -24,13 +24,14 @@ name. Entries below `0.8.0` are upstream history, kept for reference.
   setting, diffuse skies without a dominant sun disc fall back to the
   stage sun, and ground tiling pairs the slider with a typeable value
   field whose range grows instead of trapping typed values.
-- **glTF transmission glass**: `KHR_materials_transmission` converts at
-  import time into transparent glass materials with subtle refraction,
-  including files that declare the extension as required. Metallic
-  surfaces stay opaque as the glTF spec requires, so brushed-metal
-  frames don't turn transparent while lenses and panes keep their
-  glass. Materials without transmission are untouched, and an editor
-  setting opts out.
+- **glTF transmission glass**: scalar `KHR_materials_transmission`
+  factors convert at import time into alpha-blended glass materials
+  with subtle screen-space refraction, including files that declare
+  the extension as required. Fully metallic surfaces stay opaque as
+  the glTF spec requires, so brushed-metal frames don't turn
+  transparent while lenses and panes keep their glass. Materials
+  without transmission are untouched, texture-driven transmission is
+  outside this first approximation, and an editor setting opts out.
 
 ### Changed
 
@@ -56,6 +57,13 @@ name. Entries below `0.8.0` are upstream history, kept for reference.
   next session.
 - **Card drags no longer trigger the details popup**: popups open on
   release without a drag, and starting a drag clears the press state.
+- **Inspector drop integration cleans up with the plugin**: disabling
+  Assets2Godot removes the dynamic material-slot overlays and retires
+  their scanner instead of leaving active editor UI instrumentation
+  behind; re-enabling self-heals stale scanner generations.
+- **Repeated drops keep readable node names**: placing the same asset
+  again uses the editor-style numbered name instead of Godot's internal
+  `@...@` collision names.
 
 ## 0.9.1 - 2026-11-18
 
