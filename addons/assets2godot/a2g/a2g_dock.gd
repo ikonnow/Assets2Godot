@@ -545,8 +545,7 @@ func _scan_provider(pname: String, pending: Array) -> void:
 
 # MARK: sources tree context menu — mirrors filesystem_dock's
 # _tree_rmb_select: right-click selects the row, then a PopupMenu opens
-# at get_screen_position() + local position (the editor-source formula,
-# see docs/research/editor_ui_parity.md).
+# at get_screen_position() + local position (the editor-source formula).
 enum DockMenu { ADOPT, REMOVE_ROOT, SHOW_FM, COPY_PATH, SCAN_PROVIDER, REFRESH, ADD_FOLDER,
 		DL_SHOW_FS, DL_SHOW_FM, DL_OPEN_BK }
 
