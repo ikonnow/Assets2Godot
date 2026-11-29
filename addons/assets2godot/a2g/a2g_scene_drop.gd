@@ -1549,7 +1549,9 @@ func _commit_add(node: Node, parent: Node, action: String,
 	var ur := EditorInterface.get_editor_undo_redo()
 	var root := EditorInterface.get_edited_scene_root()
 	ur.create_action(action)
-	ur.add_do_method(parent, "add_child", node)
+	# force_readable_name=true matches the editor's own node creation:
+	# repeated drops read as Lantern2/Lantern3, never @Lantern@17.
+	ur.add_do_method(parent, "add_child", node, true)
 	if global_pos != null:
 		ur.add_do_method(node, "set_global_position", global_pos)
 	ur.add_do_method(self, "_own_tree", node, root)
