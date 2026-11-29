@@ -172,7 +172,7 @@ func _ready() -> void:
 
 	# Callout box for workflow hints (e.g. substance → Player export):
 	# tinted panel with a left accent bar + info icon + wrapped text —
-	# the docs/inspector admonition pattern, hidden unless filled.
+	# the inspector-style admonition pattern, hidden unless filled.
 	_hint = PanelContainer.new()
 	var hint_box := StyleBoxFlat.new()
 	var accent := get_theme_color("accent_color", "Editor")
