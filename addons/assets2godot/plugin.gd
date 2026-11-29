@@ -68,7 +68,9 @@ const A2GPolyhaven = preload("res://addons/assets2godot/a2g/a2g_polyhaven.gd")
 const A2GAmbientcg = preload("res://addons/assets2godot/a2g/a2g_ambientcg.gd")
 const A2GSettingsButton = preload("res://addons/assets2godot/a2g/a2g_settings_button.gd")
 const A2GSceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
+const SCENE_DROP_PATH := "res://addons/assets2godot/a2g/a2g_scene_drop.gd"
 const A2GInspectorDrops = preload("res://addons/assets2godot/a2g/a2g_inspector_drops.gd")
+const INSPECTOR_DROPS_PATH := "res://addons/assets2godot/a2g/a2g_inspector_drops.gd"
 const A2GGltfTransmission = preload("res://addons/assets2godot/a2g/a2g_gltf_transmission.gd")
 const AcgTerrain = preload("res://addons/assets2godot/a2g/a2g_terrain.gd")
 const Auth = preload("res://addons/assets2godot/auth.gd")
@@ -177,6 +179,10 @@ var _bottom_panel_was_open := false
 ## The remote-drop overlays parked inside the editor's own surfaces —
 ## the 3D viewport's input surface and the FileSystem dock's list.
 var _drop_overlays: Array[Control] = []
+## The inspector scanner installing material-slot overlays — unlike the
+## viewport/FileSystem overlays it installs children into controls the
+## editor rebuilds dynamically, so it owns their removal on plugin exit.
+var _inspector_drops: Control
 
 ## The remote providers in display order — alphabetical by title, the
 ## one rule the TabBar, the Sources tree's remote rows and the settings
@@ -280,6 +286,13 @@ func _exit_tree() -> void:
 	if _ctx_scene:
 		remove_context_menu_plugin(_ctx_scene)
 		_ctx_scene = null
+	if is_instance_valid(_inspector_drops):
+		# Remove the dynamic button overlays immediately, then retire the
+		# scanner itself — editor-owned inspector controls are outside the
+		# plugin's own subtree.
+		_remove_inspector_overlays()
+		_inspector_drops.queue_free()
+	_inspector_drops = null
 	for ov in _drop_overlays:
 		if is_instance_valid(ov):
 			ov.queue_free()
@@ -931,6 +944,25 @@ func _find_bottom_panel(node: Node) -> Control:
 	return null
 
 
+## Removes inspector drop overlays without depending on a particular
+## generation of the inspector-scanner script. During an in-editor plugin
+## upgrade the preloaded scanner script can still be the old generation;
+## cleanup must work exactly there too.
+func _remove_inspector_overlays() -> int:
+	var insp: Control = EditorInterface.get_inspector()
+	if insp == null:
+		return 0
+	var removed := 0
+	for n in insp.find_children("*", "Control", true, false):
+		var s: Script = n.get_script()
+		if s != null and s.resource_path == SCENE_DROP_PATH:
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)
+			n.queue_free()
+			removed += 1
+	return removed
+
+
 ## The remote-drop overlays — one parked on the 3D viewport's input
 ## surface, one on the FileSystem dock's list. Each re-attaches itself
 ## to the current host inside _process, so a plain add_child under the
@@ -950,8 +982,18 @@ func _install_drop_overlays() -> void:
 	_drop_overlays.append(fs_ov)
 	# Inspector material slots get their overlays from a scanner -
 	# pickers come and go with every selection change, so no fixed
-	# install set exists.
-	base.add_child(A2GInspectorDrops.new())
+	# install set exists. Keep the scanner referenced: it lives under the
+	# editor's base control, not inside the plugin, and must be freed on exit.
+	# Older/stale generations are self-healing cleanup too — a re-enable can
+	# happen before the previous scanner's queue_free reaches the end of frame.
+	for c in base.get_children():
+		var scanner_script: Script = c.get_script()
+		if c is Control and scanner_script != null \
+				and scanner_script.resource_path == INSPECTOR_DROPS_PATH:
+			_remove_inspector_overlays()
+			c.queue_free()
+	_inspector_drops = A2GInspectorDrops.new()
+	base.add_child(_inspector_drops)
 
 
 ## Public entry: open the A2G organization surface; [param section]
