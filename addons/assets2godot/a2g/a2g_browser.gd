@@ -741,8 +741,7 @@ func _update_view_flags() -> void:
 	if _list == null:
 		return
 	var edscale := EditorInterface.get_editor_scale()
-	# Values measured against the live native FileSystemList — see
-	# docs/research/editor_ui_parity.md §2 (FileSystemList display modes).
+	# Values measured against the live native FileSystemList display modes.
 	if list:
 		_list.icon_mode = ItemList.ICON_MODE_LEFT
 		_list.fixed_column_width = 0
