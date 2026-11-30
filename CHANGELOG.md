@@ -64,6 +64,13 @@ name. Entries below `0.8.0` are upstream history, kept for reference.
 - **Repeated drops keep readable node names**: placing the same asset
   again uses the editor-style numbered name instead of Godot's internal
   `@...@` collision names.
+- **Material-drop hover highlights the hit surface only**: multi-material
+  meshes show the extracted surface geometry and its boundary instead of
+  a ghost box around the whole object; Shift-hover keeps the whole-object
+  preview, matching the all-surfaces assignment modifier. The preview stays
+  aligned in nested scenes, under transformed scene roots, and on heavily
+  scaled meshes; exact surfaces are depth-tested so occluded
+  backfaces/interior triangles do not read as a shifted x-ray shell.
 
 ## 0.9.1 - 2026-11-18
 
