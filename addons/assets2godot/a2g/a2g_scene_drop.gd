@@ -61,6 +61,41 @@ void fragment() {
 }
 """
 
+## Exact assign surfaces need the opposite depth contract from the proxy
+## box: they are coplanar with real geometry, so x-ray rendering makes
+## front/back/interior triangles collapse into a seemingly offset shell.
+## Depth testing plus a tiny clip-space bias keeps the visible skin readable
+## without z-fighting or moving the highlight on screen; occluded triangles
+## stay occluded.
+const SURFACE_GHOST_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, fog_disabled;
+
+uniform vec4 fill_col : source_color = vec4(1.0, 0.55, 0.2, 0.35);
+uniform vec4 empty_col : source_color = vec4(1.0, 0.55, 0.2, 0.06);
+uniform float progress : hint_range(0.0, 1.0) = 1.0;
+uniform vec3 sweep_dir = vec3(0.0, 1.0, 0.0);
+uniform float sweep_span = 1.0;
+uniform float sweep_offset = 0.5;
+uniform float depth_bias = 0.00001;
+
+varying float h;
+
+void vertex() {
+	h = dot(VERTEX, sweep_dir) / sweep_span + sweep_offset;
+	vec4 clip_position = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	clip_position.z += depth_bias * clip_position.w;
+	POSITION = clip_position;
+}
+
+void fragment() {
+	float filled = 1.0 - smoothstep(progress - 0.03, progress, h);
+	vec4 c = mix(empty_col, fill_col, filled);
+	ALBEDO = c.rgb;
+	ALPHA = c.a;
+}
+"""
+
 const RAY_LEN := 4000.0
 ## Frames without a remote_dir/progress before a busy-looking provider
 ## is treated as a rejected start (queue full, plan-gated, …).
@@ -92,6 +127,11 @@ const DOME_RADIUS := 16.0
 ## Height under this fraction of the larger horizontal extent = flat
 ## slab — the download fill sweeps horizontally instead of vertically.
 const SWEEP_FLAT_RATIO := 0.3
+## Positive clip z moves scene geometry closer in all Godot 4.x scene
+## renderers. Compatibility does not get reverse-Z's precision benefit from
+## its fixed-point depth buffer, but its scene projection still flips clip z —
+## so this sign must not be renderer-dependent.
+const SURFACE_DEPTH_BIAS := 0.00001
 
 const PLACE_EXTS := ["glb", "gltf", "fbx", "obj", "tscn", "blend"]
 const HDRI_EXTS := ["hdr", "exr"]
@@ -129,8 +169,12 @@ var picker: Object
 
 var _ghost: MeshInstance3D
 var _ghost_mat: ShaderMaterial
+var _surface_ghost_mat: ShaderMaterial
+var _edge_mat: StandardMaterial3D
+var _surface_edge_mat: ShaderMaterial
 var _ghost_dome := false
 var _shader: Shader
+var _surface_shader: Shader
 var _status: Label
 var _mat_cache := {}
 var _sky_cache := {}
@@ -221,6 +265,7 @@ func _notification(what: int) -> void:
 			_tri_cache.clear()
 			_tri_surf_cache.clear()
 			_ext_aabb_cache.clear()
+			_surface_ghost_cache.clear()
 		NOTIFICATION_DRAG_END:
 			if _hover_accept:
 				_hover_accept = false
@@ -229,6 +274,7 @@ func _notification(what: int) -> void:
 			_tri_cache.clear()
 			_tri_surf_cache.clear()
 			_ext_aabb_cache.clear()
+			_surface_ghost_cache.clear()
 			# A drop pins the ghost for the remote download — same rule as
 			# MOUSE_EXIT: only the hover ghost leaves with the drag.
 			if _remote.is_empty():
@@ -339,7 +385,9 @@ func _can_drop_data(at: Vector2, data: Variant) -> bool:
 			if mi == null:
 				_clear_ghost()
 				return false
-			_show_ghost(_mesh_world_aabb(mi), mi.global_position, kind)
+			var surf := -1 if Input.is_key_pressed(KEY_SHIFT) \
+				else int(hit.get("surface", -1))
+			_show_assign_ghost(mi, surf, kind)
 	return true
 
 
@@ -621,6 +669,8 @@ var _tri_surf_cache := {}
 # Ghost boxes of external model files, per drag — parsing even the
 # cheap JSON header on every mouse-move would stutter the hover.
 var _ext_aabb_cache := {}
+# MeshInstance id + surface → extracted hover geometry, per drag.
+var _surface_ghost_cache := {}
 
 
 func _ray_visuals(origin: Vector3, far: Vector3, current_best: float) -> Dictionary:
@@ -773,6 +823,116 @@ func _mesh_world_aabb(mi: MeshInstance3D) -> AABB:
 	return mi.global_transform * mi.get_aabb()
 
 
+## Assign-hover entry: a triangle hit surface gets an exact surface-shaped
+## ghost; Shift/no-surface keeps the legacy whole-object box.
+func _show_assign_ghost(mi: MeshInstance3D, surface: int, kind: String) -> void:
+	if surface >= 0:
+		var data := _surface_ghost_data(mi, surface)
+		if not data.is_empty():
+			_show_ghost(data["aabb"], mi.global_position, kind,
+				data["mesh"], data["edges"])
+			return
+	_show_ghost(_mesh_world_aabb(mi), mi.global_position, kind)
+
+
+## Stable quantization key for weld-equivalent mesh vertices. Position
+## rather than index is deliberate: normal/UV splits still describe the
+## same visual edge and must not draw as boundary noise.
+func _surface_vertex_key(v: Vector3) -> String:
+	return "%d:%d:%d" % [
+		int(round(v.x * 10000.0)),
+		int(round(v.y * 10000.0)),
+		int(round(v.z * 10000.0))]
+
+
+## Extract one mesh surface as hover geometry. Vertices are baked into
+## world space, then normalized into the surface's own ±0.5 AABB so the
+## existing ghost transform/progress shader keeps working unchanged —
+## but only the triangles of the hit surface draw, never the whole object.
+func _surface_ghost_data(mi: MeshInstance3D, surface: int) -> Dictionary:
+	if mi == null or mi.mesh == null or surface < 0 \
+			or surface >= mi.mesh.get_surface_count():
+		return {}
+	var key := "%x:%d" % [mi.get_instance_id(), surface]
+	if _surface_ghost_cache.has(key):
+		return _surface_ghost_cache[key]
+	if mi.mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+		return {}
+	var arr := mi.mesh.surface_get_arrays(surface)
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	if verts.size() < 3:
+		return {}
+	var xf := mi.global_transform
+	var world := PackedVector3Array()
+	var conn := PackedInt32Array()
+	if idx.is_empty():
+		for i in verts.size():
+			conn.append(i)
+	else:
+		conn = idx
+	for j in conn:
+		world.append(xf * verts[j])
+	# Boundary edges only: count edges by quantized local endpoint
+	# positions, not by expanded triangle-corner index. Indexed meshes,
+	# non-indexed meshes and normal/UV-split duplicates therefore share
+	# interior edges correctly; drawing every triangle edge would turn
+	# dense production meshes into white noise.
+	var edge_records := {}
+	var tri_count: int = world.size() / 3
+	for t in tri_count:
+		var a := t * 3
+		for pair in [[a, a + 1], [a + 1, a + 2], [a + 2, a]]:
+			var ia: int = pair[0]
+			var ib: int = pair[1]
+			var ka := _surface_vertex_key(verts[conn[ia]])
+			var kb := _surface_vertex_key(verts[conn[ib]])
+			if ka == kb:
+				continue
+			var edge_key := "%s|%s" % [ka, kb] if ka < kb else "%s|%s" % [kb, ka]
+			if not edge_records.has(edge_key):
+				edge_records[edge_key] = {"count": 0, "a": ia, "b": ib}
+			edge_records[edge_key]["count"] += 1
+	if world.size() < 3:
+		return {}
+	var box := AABB(world[0], Vector3.ZERO)
+	for p in world:
+		box = box.expand(p)
+	var center := box.get_center()
+	var norm := PackedVector3Array()
+	for p in world:
+		var q := Vector3.ZERO
+		if box.size.x > 0.0001:
+			q.x = (p.x - center.x) / box.size.x
+		if box.size.y > 0.0001:
+			q.y = (p.y - center.y) / box.size.y
+		if box.size.z > 0.0001:
+			q.z = (p.z - center.z) / box.size.z
+		norm.append(q)
+	var mesh_arrays := []
+	mesh_arrays.resize(Mesh.ARRAY_MAX)
+	mesh_arrays[Mesh.ARRAY_VERTEX] = norm
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh_arrays)
+	var boundary := []
+	for rec in edge_records.values():
+		if rec["count"] == 1:
+			boundary.append(rec)
+	# A closed surface shell has no boundary — there the deduplicated
+	# triangle edges are still better than no outline at all.
+	if boundary.is_empty():
+		boundary = edge_records.values()
+	var edges := ImmediateMesh.new()
+	edges.surface_begin(Mesh.PRIMITIVE_LINES)
+	for rec in boundary:
+		edges.surface_add_vertex(norm[rec["a"]])
+		edges.surface_add_vertex(norm[rec["b"]])
+	edges.surface_end()
+	var out := {"aabb": box, "mesh": mesh, "edges": edges}
+	_surface_ghost_cache[key] = out
+	return out
+
+
 ## Empty editor → a bare Node3D root so the drop has somewhere to
 ## land, like the editor's own scene-file drop creating a scene.
 ## add_root_node covers both "no scene tabs" and "open but empty".
@@ -801,12 +961,20 @@ func _ensure_ghost(kind: String) -> void:
 	if _shader == null:
 		_shader = Shader.new()
 		_shader.code = GHOST_SHADER
+	if _surface_shader == null:
+		_surface_shader = Shader.new()
+		_surface_shader.code = SURFACE_GHOST_SHADER
 	_ghost = MeshInstance3D.new()
 	_ghost.name = "a2g_drop_ghost"
+	# Ghost geometry is computed in world space. Keep it independent of a
+	# transformed scene root instead of applying that transform twice.
+	_ghost.top_level = true
 	# The ghost is feedback, never a drop surface — a queued-but-still-
 	# in-tree ghost snapshot can otherwise win a pick and swallow the
 	# very material being assigned.
 	_ghost.set_meta(&"a2g_no_drop", true)
+	# Editor feedback must not alter the scene's lighting while it is visible.
+	_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ghost_dome = kind.ends_with("hdri") or kind == "local_sky"
 	if _ghost_dome:
 		# Hemisphere, not sphere: the dome rests its rim on the ground,
@@ -819,17 +987,27 @@ func _ensure_ghost(kind: String) -> void:
 		_ghost.mesh = BoxMesh.new()
 	_ghost_mat = ShaderMaterial.new()
 	_ghost_mat.shader = _shader
+	_surface_ghost_mat = ShaderMaterial.new()
+	_surface_ghost_mat.shader = _surface_shader
+	_surface_ghost_mat.set_shader_parameter("depth_bias", SURFACE_DEPTH_BIAS)
 	_ghost.material_override = _ghost_mat
 	var edges := MeshInstance3D.new()
 	edges.name = "a2g_drop_edges"
 	edges.set_meta(&"a2g_no_drop", true)
+	edges.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	edges.mesh = _equator_mesh() if _ghost_dome else _edge_mesh()
-	var em := StandardMaterial3D.new()
-	em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	em.albedo_color = Color(1.0, 1.0, 1.0, 0.9)
-	em.no_depth_test = true
-	em.disable_fog = true
-	edges.material_override = em
+	_edge_mat = StandardMaterial3D.new()
+	_edge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_edge_mat.albedo_color = Color(1.0, 1.0, 1.0, 0.9)
+	_edge_mat.no_depth_test = true
+	_edge_mat.disable_fog = true
+	edges.material_override = _edge_mat
+	_surface_edge_mat = ShaderMaterial.new()
+	_surface_edge_mat.shader = _surface_shader
+	_surface_edge_mat.set_shader_parameter("depth_bias", SURFACE_DEPTH_BIAS)
+	_surface_edge_mat.set_shader_parameter("fill_col", Color(1.0, 1.0, 1.0, 0.9))
+	_surface_edge_mat.set_shader_parameter("empty_col", Color(1.0, 1.0, 1.0, 0.9))
+	_surface_edge_mat.set_shader_parameter("progress", 1.0)
 	_ghost.add_child(edges)
 	var root := EditorInterface.get_edited_scene_root()
 	if root != null:
@@ -871,13 +1049,31 @@ func _equator_mesh() -> ImmediateMesh:
 ## own world AABB (slightly padded); HDRI kinds get the fixed-size
 ## dome centered on the hit (the sky is global — the point only
 ## anchors WHERE the horizon line shows).
-func _show_ghost(box: AABB, at: Variant, kind: String) -> void:
+func _show_ghost(box: AABB, at: Variant, kind: String,
+		exact_mesh: Mesh = null, exact_edges: ImmediateMesh = null) -> void:
 	var dome := kind.ends_with("hdri") or kind == "local_sky"
 	if _ghost != null and _ghost_dome != dome:
 		_clear_ghost()
 	_ensure_ghost(kind)
 	if _ghost == null:
 		return
+	var exact_active := not dome and exact_mesh != null
+	_ghost.material_override = _surface_ghost_mat if exact_active else _ghost_mat
+	if not dome:
+		if exact_mesh != null:
+			_ghost.mesh = exact_mesh
+		elif not _ghost.mesh is BoxMesh:
+			_ghost.mesh = BoxMesh.new()
+		var edge_node := _ghost.get_node_or_null("a2g_drop_edges") as MeshInstance3D
+		if edge_node != null:
+			if exact_edges != null:
+				edge_node.mesh = exact_edges
+				edge_node.material_override = _surface_edge_mat
+				edge_node.set_meta(&"a2g_exact_edges", true)
+			elif bool(edge_node.get_meta(&"a2g_exact_edges", false)):
+				edge_node.mesh = _edge_mesh()
+				edge_node.material_override = _edge_mat
+				edge_node.set_meta(&"a2g_exact_edges", false)
 	var assign := kind.ends_with("assign")
 	var pos: Vector3
 	var sc: Vector3
@@ -891,21 +1087,26 @@ func _show_ghost(box: AABB, at: Variant, kind: String) -> void:
 		sc = Vector3.ONE * radius * 2.0
 	elif assign:
 		pos = box.get_center()
-		sc = box.size * 1.03
+		# Exact surface meshes already carry the target's shape in their
+		# vertices. Padding or visibility clamping them multiplies into real
+		# world-space offsets on large meshes; only the proxy box may pad.
+		sc = box.size if exact_active else box.size * 1.03
 	else:
 		pos = at + Vector3(0.0, box.size.y * 0.5, 0.0)
 		sc = box.size
+	var min_scale := 0.0001 if exact_active else 0.05
 	for i in 3:
-		sc[i] = maxf(sc[i], 0.05)
+		sc[i] = maxf(sc[i], min_scale)
 	_ghost.global_position = pos
 	_ghost.scale = sc
+	var active_mat: ShaderMaterial = _surface_ghost_mat if exact_active else _ghost_mat
 	var place := kind in ["remote", "remote_terrain", "local_place_external"]
 	var fill := PLACE_COLOR if place else \
 		HDRI_COLOR if dome else ASSIGN_COLOR
 	var empty := PLACE_EMPTY if place else \
 		HDRI_EMPTY if dome else ASSIGN_EMPTY
-	_ghost_mat.set_shader_parameter("fill_col", fill)
-	_ghost_mat.set_shader_parameter("empty_col", empty)
+	active_mat.set_shader_parameter("fill_col", fill)
+	active_mat.set_shader_parameter("empty_col", empty)
 	# Sweep: vertical bottom-to-top for everything upright — but a
 	# flat slab (terrain plane, ground-cover map set, floor-like pad)
 	# has almost no height for the fill to climb, so it sweeps
@@ -924,13 +1125,13 @@ func _show_ghost(box: AABB, at: Variant, kind: String) -> void:
 		# exactly onto the visible sky — no half-range sunk underground.
 		span = 0.5
 		offset = 0.0
-	_ghost_mat.set_shader_parameter("sweep_dir", dir)
-	_ghost_mat.set_shader_parameter("sweep_span", span)
-	_ghost_mat.set_shader_parameter("sweep_offset", offset)
+	active_mat.set_shader_parameter("sweep_dir", dir)
+	active_mat.set_shader_parameter("sweep_span", span)
+	active_mat.set_shader_parameter("sweep_offset", offset)
 	# Drag-phase ghost: local payloads get the filled "ready" box,
 	# remote ones only the wireframe — the fill then reads as literal
 	# download progress instead of a 100% box for everything.
-	_ghost_mat.set_shader_parameter("progress",
+	active_mat.set_shader_parameter("progress",
 		1.0 if _remote.is_empty() and not kind.begins_with("remote") else 0.0)
 
 
@@ -1731,10 +1932,9 @@ func _commit_sky_material(sky_mat: Material, img: Image, action: String) -> void
 	# Sun sync rides the same action. Stage: rotate the stage's own
 	# Sun onto the panorama's disc — eager basis, property-undo, so
 	# the previous rotation restores exactly (diffuse skies fall back
-	# to home inside _sun_basis_for). Foreign scenes: IBL alone
-	# cannot cast shadows, so a directional light is added when the
-	# scene has none — an existing one is the user's own lighting
-	# design and stays untouched.
+	# to home inside _sun_basis_for). Foreign scenes: an existing
+	# directional light is the scene's sun and realigns to the disc;
+	# with none, one is added — IBL alone cannot cast shadows.
 	if img != null and hdri_sun_sync():
 		if stage != null:
 			var sun := stage.get_node_or_null(^"Sun") as Node3D
@@ -1743,21 +1943,32 @@ func _commit_sky_material(sky_mat: Material, img: Image, action: String) -> void
 				if target != sun.basis:
 					ur.add_do_property(sun, "basis", target)
 					ur.add_undo_property(sun, "basis", sun.basis)
-		elif _find_directional(root) == null:
+		else:
 			var dir := _sky_sun_direction(img)
 			if dir != Vector3.ZERO:
-				var sun := DirectionalLight3D.new()
-				sun.name = "Sun"
-				sun.shadow_enabled = true
 				var up := Vector3.FORWARD if absf(dir.y) > 0.99 \
 					else Vector3.UP
 				# Emission runs along the light's -Z, photons travel
 				# sun→scene.
-				sun.basis = Basis.looking_at(-dir, up)
-				ur.add_do_method(root, "add_child", sun)
-				ur.add_do_method(self, "_own_tree", sun, root)
-				ur.add_do_reference(sun)
-				ur.add_undo_method(root, "remove_child", sun)
+				var b := Basis.looking_at(-dir, up)
+				var sun := _find_directional(root)
+				if sun != null:
+					# The scene's own light IS its sun — a dropped sky
+					# realigns it, undo brings the authored angle back.
+					if sun.basis != b:
+						ur.add_do_property(sun, "basis", b)
+						ur.add_undo_property(sun, "basis", sun.basis)
+				else:
+					# IBL cannot shadow — the documented pairing adds
+					# the missing sun.
+					sun = DirectionalLight3D.new()
+					sun.name = "Sun"
+					sun.shadow_enabled = true
+					sun.basis = b
+					ur.add_do_method(root, "add_child", sun)
+					ur.add_do_method(self, "_own_tree", sun, root)
+					ur.add_do_reference(sun)
+					ur.add_undo_method(root, "remove_child", sun)
 	ur.commit_action()
 	if auto and energy < 0.999:
 		print("A2G: sky auto-exposed to energy %.2f (measured mean luminance %.2f) — toggle in ⋮ › Auto-expose dropped skies"
@@ -1902,6 +2113,11 @@ static func _sky_probe(img: Image) -> Image:
 	var small := img.duplicate() as Image
 	if small == null:
 		return null
+	# Imported panoramas come back BC-compressed (BC6H for HDR) —
+	# convert/resize reject compressed formats and the measurement
+	# would silently read garbage.
+	if small.is_compressed():
+		small.decompress()
 	small.convert(Image.FORMAT_RGBF)
 	var halvings := 0
 	while small.get_width() > 128 and halvings < 6:
@@ -2024,6 +2240,8 @@ static func hdri_sun_sync() -> bool:
 ## is the auto-exposure measurement input — it must survive intact.
 static func _compat_sky_tex(src: Image) -> Texture2D:
 	var img := src.duplicate() as Image
+	if img.is_compressed():
+		img.decompress()
 	img.convert(Image.FORMAT_RGBF)
 	img.resize(img.get_width() / 2, img.get_height() / 2)
 	var px: PackedFloat32Array = img.get_data().to_float32_array()
