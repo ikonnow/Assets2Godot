@@ -88,7 +88,7 @@ const HOST_RECHECK := 45
 
 ## The duplicate parked on the ground so UV edits never touch the
 ## shared or freshly dropped resource.
-var _ground_dup: StandardMaterial3D
+var _ground_dup: BaseMaterial3D
 ## The stage's Environment, kept across the use_preview_lighting
 ## detach — nulling it off the WorldEnvironment would lose it.
 var _env: Environment
@@ -707,12 +707,19 @@ func _apply_tiling() -> void:
 	if not is_inside_tree():
 		return
 	var mi := $Ground
-	var mat := mi.get_surface_override_material(0) as StandardMaterial3D
+	var override_slot: bool = mi.material_override != null
+	var mat := (mi.material_override if override_slot \
+		else mi.get_surface_override_material(0)) as BaseMaterial3D
 	if mat == null:
 		return
 	if _ground_dup != mat:
-		mat = mat.duplicate()
-		mi.set_surface_override_material(0, mat)
+		mat = mat.duplicate() as BaseMaterial3D
+		if mat == null:
+			return
+		if override_slot:
+			mi.material_override = mat
+		else:
+			mi.set_surface_override_material(0, mat)
 		_ground_dup = mat
 	mat.uv1_scale = Vector3(ground_tiling, ground_tiling, ground_tiling)
 

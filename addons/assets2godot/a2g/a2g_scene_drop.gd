@@ -856,6 +856,9 @@ func _surface_ghost_data(mi: MeshInstance3D, surface: int) -> Dictionary:
 	var key := "%x:%d" % [mi.get_instance_id(), surface]
 	if _surface_ghost_cache.has(key):
 		return _surface_ghost_cache[key]
+	if not mi.mesh.has_method(&"surface_get_primitive_type") \
+			or not mi.mesh.has_method(&"surface_get_arrays"):
+		return {}
 	if mi.mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
 		return {}
 	var arr := mi.mesh.surface_get_arrays(surface)
