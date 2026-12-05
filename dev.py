@@ -546,11 +546,11 @@ def launch_status():
     def assetlib(s, b, err):
         if s != 200:
             return False, f"HTTP {s} {err or ''}"
-        results = json.loads(b).get("result", [])
-        return bool(results), f"{len(results)} approved asset(s)" if results \
+        ver = json.loads(b).get("version_string")
+        return bool(ver), f"live, version_string={ver}" if ver \
             else "not public yet (pending/rejected submissions are invisible)"
     add("Asset Library (legacy)",
-        "https://godotengine.org/asset-library/api/asset?filter=assets2godot",
+        "https://godotengine.org/asset-library/api/asset/5612",
         assetlib)
 
     def pr_state(d):
