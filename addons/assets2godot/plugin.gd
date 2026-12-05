@@ -70,6 +70,7 @@ const A2GSettingsButton = preload("res://addons/assets2godot/a2g/a2g_settings_bu
 const A2GSceneDrop = preload("res://addons/assets2godot/a2g/a2g_scene_drop.gd")
 const SCENE_DROP_PATH := "res://addons/assets2godot/a2g/a2g_scene_drop.gd"
 const A2GInspectorDrops = preload("res://addons/assets2godot/a2g/a2g_inspector_drops.gd")
+const A2GMaterialPreviews = preload("res://addons/assets2godot/a2g/a2g_material_previews.gd")
 const INSPECTOR_DROPS_PATH := "res://addons/assets2godot/a2g/a2g_inspector_drops.gd"
 const A2GGltfTransmission = preload("res://addons/assets2godot/a2g/a2g_gltf_transmission.gd")
 const AcgTerrain = preload("res://addons/assets2godot/a2g/a2g_terrain.gd")
@@ -183,6 +184,7 @@ var _drop_overlays: Array[Control] = []
 ## viewport/FileSystem overlays it installs children into controls the
 ## editor rebuilds dynamically, so it owns their removal on plugin exit.
 var _inspector_drops: Control
+var _material_previews: Node
 
 ## The remote providers in display order — alphabetical by title, the
 ## one rule the TabBar, the Sources tree's remote rows and the settings
@@ -251,6 +253,8 @@ func _enter_tree() -> void:
 	auth.plugin = self
 	add_child(auth)
 
+	_material_previews = A2GMaterialPreviews.new()
+	add_child(_material_previews)
 	init_gallery()
 	_install_drop_overlays()
 	if panel_mode() == PanelMode.DOCKED:
@@ -286,6 +290,9 @@ func _exit_tree() -> void:
 	if _ctx_scene:
 		remove_context_menu_plugin(_ctx_scene)
 		_ctx_scene = null
+	if is_instance_valid(_material_previews):
+		_material_previews.queue_free()
+	_material_previews = null
 	if is_instance_valid(_inspector_drops):
 		# Remove the dynamic button overlays immediately, then retire the
 		# scanner itself — editor-owned inspector controls are outside the

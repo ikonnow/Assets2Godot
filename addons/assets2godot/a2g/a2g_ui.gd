@@ -105,6 +105,7 @@ const GalleryApi = preload("res://addons/assets2godot/ui/gallery/gallery_api.gd"
 const ProjectAssets = preload("res://addons/assets2godot/ui/gallery/project_assets.gd")
 const Plans = preload("res://addons/assets2godot/ui/plans.gd")
 const A2GQuickDownload = preload("res://addons/assets2godot/a2g/a2g_quick_download.gd")
+const MatInst = preload("res://addons/assets2godot/a2g/a2g_material_instances.gd")
 
 ## Staged external assets land here — one folder per asset, like the
 ## architecture spec's res://imported_assets/<asset_name>/.
@@ -130,11 +131,48 @@ static func asset_card(title: String, kind: String, source: String, path: String
 	# [param badge] overrides the chip text ("" hides it entirely —
 	# for uniform-license catalogs the pill is noise that also covers
 	# marks baked into the thumb itself); kind still rides the payload.
-	item.setup_a2g(title, str(badge) if badge != null else kind, type_name, tip, payload)
+	# Material instances carry the dot convention in their filename —
+	# the chip says so on every surface, so a card never reads as a
+	# root material. Filename heuristic only, no file IO per card.
+	var chip := str(badge) if badge != null else kind
+	if MatInst.is_instance_path(path):
+		chip = (chip + " · instance") if chip != "" else "instance"
+	item.setup_a2g(title, chip, type_name, tip, payload)
 	item.gui_input.connect(func(ev): _on_card_gui_input(item, ev))
 	item.set_drag_forwarding(_card_drag_data.bind(item), Callable(), Callable())
 	_fix_card_filters(item)
+	_attach_instance_switcher(item, payload)
 	return item
+
+
+## The variation dots ride every remote card that resolves to a material
+## family — the strip itself stays hidden until the family grows a
+## second member, so attaching costs nothing for ordinary assets.
+## Remote cards only: a project-file card IS one specific .tres, there
+## is nothing to switch. Attach after _fix_card_filters — the dots need
+## their STOP filter to be clickable, and the fix strips it off every
+## child it finds.
+static func _attach_instance_switcher(item: Control, payload: Dictionary) -> void:
+	if str(payload.get("remote_slug", "")) == "":
+		return
+	if str(payload.get("remote_kind", "")).to_lower() not in ["material", "texture"]:
+		return
+	var dir_cb: Variant = payload.get("remote_dir")
+	if not dir_cb is Callable:
+		return
+	var dir := str(dir_cb.call())
+	if dir == "":
+		return
+	var root := MatInst.material_file_in(dir)
+	if root == "":
+		return
+	var clip := item.get_node_or_null("ThumbClip")
+	if clip == null:
+		return
+	var dots := preload("res://addons/assets2godot/a2g/a2g_instance_dots.gd").new()
+	dots.exclude_active = true
+	clip.add_child(dots)
+	dots.setup(root)
 
 
 ## Lets drags start anywhere on the card: the engine's drag-data lookup
@@ -205,27 +243,11 @@ static func _material_file_for(payload: Dictionary) -> String:
 	var dir := str(dir_cb.call())
 	if dir == "":
 		return ""
-	var stack := [dir]
-	while not stack.is_empty():
-		var d: String = stack.pop_back()
-		var da := DirAccess.open(d)
-		if da == null:
-			continue
-		da.list_dir_begin()
-		var f := da.get_next()
-		while not f.is_empty():
-			var p := d.path_join(f)
-			if da.current_is_dir():
-				stack.append(p)
-			elif f.get_extension().to_lower() in ["tres", "res", "material"]:
-				if p.begins_with("res://") or \
-						ProjectSettings.localize_path(p).begins_with("res://"):
-					da.list_dir_end()
-					return p if p.begins_with("res://") \
-						else ProjectSettings.localize_path(p)
-			f = da.get_next()
-		da.list_dir_end()
-	return ""
+	# The walk itself lives in MatInst so the quick-download tile can
+	# reach it without a circular preload back into a2g_ui. active_for
+	# applies the variation the user picked on the card's dots or the
+	# quick tile's arrows — the family root when nobody picked.
+	return MatInst.active_for(MatInst.material_file_in(dir))
 
 
 ## Combined AABB of a subtree in its own coordinate frame — local
@@ -368,7 +390,7 @@ static func _instance_owners(node: Node) -> void:
 ## upstream uses internally (navigate_to_path, edit_resource,
 ## open_scene_from_path, edit_node, reimport_files, clipboard_set,
 ## shell_show_in_file_manager).
-enum AssetMenu { SHOW_FS, OPEN, EDIT_RES, SELECT_NODE, COPY_NODE_PATH, REIMPORT, SHOW_FM, COPY_PATH, STAGE, DETAILS }
+enum AssetMenu { SHOW_FS, OPEN, EDIT_RES, SELECT_NODE, COPY_NODE_PATH, REIMPORT, SHOW_FM, COPY_PATH, STAGE, DETAILS, NEW_INSTANCE }
 
 
 static func _on_card_gui_input(item: Control, ev: InputEvent) -> void:
@@ -412,6 +434,8 @@ static func asset_context_menu(entry: Dictionary, card: Control) -> void:
 		menu.add_icon_item(_menu_icon("Load"), "Open", AssetMenu.OPEN)
 		menu.add_icon_item(_menu_icon("ShowInFileSystem"), "Show in FileSystem", AssetMenu.SHOW_FS)
 		menu.add_icon_item(_menu_icon("Reload"), "Reimport", AssetMenu.REIMPORT)
+		if MatInst.is_material_file(path):
+			menu.add_icon_item(_menu_icon("Duplicate"), "New Material Instance", AssetMenu.NEW_INSTANCE)
 	elif is_os_file:
 		# External files can be staged into the project — same intent as
 		# dragging a file from the OS into the FileSystem dock.
@@ -489,6 +513,22 @@ static func _on_asset_menu(id: int, entry: Dictionary) -> void:
 			var cb2: Variant = entry.get("details")
 			if cb2 is Callable and cb2.is_valid():
 				cb2.call()
+		AssetMenu.NEW_INSTANCE:
+			var new_path := MatInst.create_instance(path)
+			if new_path == "":
+				return
+			# Same scan race as the quick tile — navigate now AND once
+			# more when the scan settles (see _create_instance there).
+			var efs := EditorInterface.get_resource_filesystem()
+			var fsd := EditorInterface.get_file_system_dock()
+			# Same scan-settled navigate as the quick tile — see the
+			# get_file_type guard rationale in _create_instance there.
+			if fsd != null and efs != null:
+				efs.filesystem_changed.connect(func():
+					if efs.get_file_type(new_path) != "":
+						fsd.navigate_to_path(new_path), CONNECT_ONE_SHOT)
+			if efs != null:
+				efs.scan()
 
 
 ## MARK: quick-download tile — the compact remote surface under the

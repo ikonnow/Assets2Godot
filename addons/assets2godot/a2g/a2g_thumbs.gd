@@ -30,6 +30,9 @@ const Conversions = preload("res://addons/assets2godot/conversions.gd")
 const PER_FRAME := 1
 const CACHE_MAX := 256
 const CACHE_DIR := "a2g/thumbs"
+## Bump when the visual rig/framing changes; disk entries from older
+## algorithms are invalid even when the source file is unchanged.
+const RENDER_VERSION := 4
 const IMAGE_EXTS := ["png", "jpg", "jpeg", "tga", "bmp", "webp", "exr", "hdr", "svg"]
 
 var _viewport: SubViewport
@@ -89,19 +92,187 @@ func _ready() -> void:
 ## rendered() once done; files with no renderable content are skipped
 ## silently (the card keeps its placeholder).
 func request(payload: Variant, path: String) -> void:
+	_queue_request(payload, path, false, false)
+
+
+## Material-aware request used by the variation surfaces. A material open
+## in the Inspector can carry unsaved state; that state is newer than both
+## the path-keyed memory cache and the file-state disk cache. Dirty
+## resources therefore bypass the disk cache and their render is kept in
+## memory only until the resource is saved. [param force_refresh] is the
+## hub's edit notification: it drops an older same-path render/queue entry
+## so a slow previous answer cannot overwrite the newer edit.
+func request_material(payload: Variant, path: String, force_refresh := false) -> void:
+	# Material lookup needs the same content signature for the unsaved check,
+	# memory hit and disk hit. Compute it once per request; hashing it three
+	# times dominated the synchronous cached-click path. Completion still
+	# re-signs freshly in _finish because the material may change while the
+	# asynchronous viewport render is in flight.
+	var state := _material_state(path)
+	var live := bool(state.get("live", false))
+	if force_refresh:
+		invalidate(path)
+	_queue_request(payload, path, force_refresh or live, live, str(state.get("tag", "")))
+
+
+func _cache_key(path: String, content_tag := "") -> String:
+	if content_tag == "":
+		content_tag = _content_tag(path)
+	return "%s#rv%d#%s" % [path, RENDER_VERSION, content_tag]
+
+
+## Materials need a live-state signature, not just mtime: inspector edits can
+## be unsaved (mtime unchanged) and are not reliably exposed through the
+## editor's dirty flag in 4.7. Hashing the material's storable scalar/resource
+## property values catches tiling, blending, colors and shader parameters for
+## every request while remaining cheap compared with even one viewport render.
+func _content_tag(path: String) -> String:
+	if path.get_extension().to_lower() not in ["tres", "res", "material"]:
+		return "m%d" % FileAccess.get_modified_time(path)
+	var res := ResourceLoader.load(path)
+	if not (res is Material):
+		return "m%d" % FileAccess.get_modified_time(path)
+	return _resource_content_tag(res)
+
+
+## The saved-file signature of the same material. ResourceLoader's normal
+## cache returns the live object (including unsaved Inspector edits), so the
+## unsaved check needs a CACHE_MODE_IGNORE copy. The result is memoized by
+## file mtime+md5; parsing a small .tres is far cheaper than a viewport render.
+var _saved_tag_cache := {}
+
+func _saved_content_tag(path: String, live_tag := "") -> String:
+	if path.get_extension().to_lower() not in ["tres", "res", "material"]:
+		return "m%d" % FileAccess.get_modified_time(path)
+	var mtime := FileAccess.get_modified_time(path)
+	var md5 := FileAccess.get_md5(path)
+	# The live tag is part of the memo key on purpose: it already carries the
+	# mtimes of referenced texture files. Without it, editing only such a
+	# dependency would leave a stale saved signature cached and the material
+	# would be mistaken for unsaved forever.
+	var hit: Variant = _saved_tag_cache.get(path)
+	if hit is Array and hit.size() == 4 and int(hit[0]) == mtime and str(hit[1]) == md5 \
+			and str(hit[2]) == live_tag:
+		return str(hit[3])
+	var res := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	if not (res is Material):
+		return "m%d" % mtime
+	var tag := _resource_content_tag(res)
+	_saved_tag_cache[path] = [mtime, md5, live_tag, tag]
+	return tag
+
+
+func _resource_content_tag(res: Resource) -> String:
+	var parts: Array[String] = []
+	for p in res.get_property_list():
+		var name := str(p.get("name", ""))
+		if name in ["resource_path", "resource_local_to_scene", "script"] \
+				or int(p.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
+			continue
+		parts.append(name + "=" + _variant_tag(res.get(name)))
+	return str(parts.hash())
+
+
+## 4.7 does not reliably expose every Inspector mutation through the dirty
+## object API. Compare the live resource signature with the saved file's
+## signature instead; any mismatch is session state and must neither hit nor
+## overwrite the persistent path cache.
+## One material lookup for both freshness decisions: the live signature is
+## needed to compare saved-vs-live state and then again as the cache key.
+## Returning them together avoids hashing every stored material property
+## repeatedly for each warm preview request. Dirty resources need no tag:
+## they bypass both persistent lookup layers anyway.
+func _material_state(path: String) -> Dictionary:
+	if path.get_extension().to_lower() not in ["tres", "res", "material"]:
+		return {"live": false, "tag": _content_tag(path)}
+	if not Engine.is_editor_hint() or not FileAccess.file_exists(path):
+		return {"live": false, "tag": _content_tag(path)}
+	var res := ResourceLoader.load(path)
+	if not (res is Material):
+		return {"live": false, "tag": _content_tag(path)}
+	if ClassDB.class_has_method("EditorInterface", "is_object_edited") \
+			and EditorInterface.is_object_edited(res):
+		return {"live": true, "tag": ""}
+	var live_tag := _resource_content_tag(res)
+	return {"live": live_tag != _saved_content_tag(path, live_tag), "tag": live_tag}
+
+
+func _material_has_unsaved_state(path: String) -> bool:
+	return bool(_material_state(path).get("live", false))
+
+func _variant_tag(v: Variant) -> String:
+	return _variant_tag_seen(v, {})
+
+
+func _variant_tag_seen(v: Variant, seen: Dictionary) -> String:
+	if v is Resource:
+		var r := v as Resource
+		if r.resource_path != "":
+			return r.get_class() + ":" + r.resource_path + ":m" + str(FileAccess.get_modified_time(r.resource_path))
+		return _nested_resource_tag(r, seen)
+	if v is Array:
+		var a: Array[String] = []
+		for item in v:
+			a.append(_variant_tag_seen(item, seen))
+		return str(a)
+	if v is Dictionary:
+		var keys: Array = v.keys()
+		keys.sort()
+		var d: Array[String] = []
+		for k in keys:
+			d.append(str(k) + ":" + _variant_tag_seen(v[k], seen))
+		return str(d)
+	return var_to_str(v)
+
+
+## Embedded resources (noise textures, shader subresources, curves...) have
+## no path and no stable identity across a CACHE_MODE_IGNORE copy. Serialize
+## their stored content recursively; instance ids would make every fresh
+## copy falsely look unsaved. The seen table breaks reference cycles.
+func _nested_resource_tag(r: Resource, seen: Dictionary) -> String:
+	var id := r.get_instance_id()
+	if seen.has(id):
+		return r.get_class() + ":cycle"
+	seen[id] = true
+	var parts: Array[String] = []
+	for p in r.get_property_list():
+		var name := str(p.get("name", ""))
+		if name in ["resource_path", "resource_local_to_scene", "script"] \
+				or int(p.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
+			continue
+		parts.append(name + "=" + _variant_tag_seen(r.get(name), seen))
+	return r.get_class() + "{" + str(parts.hash()) + "}"
+
+
+func invalidate(path: String) -> void:
+	_cache.erase(_cache_key(path))
+	for i in range(_queue.size() - 1, -1, -1):
+		if str(_queue[i].get("path", "")) == path:
+			_queue.remove_at(i)
+
+
+func _queue_request(payload: Variant, path: String, bypass_disk: bool, live_resource: bool, content_tag := "") -> void:
 	_sync_size()
-	if _cache.has(path):
-		rendered.emit(payload, _cache[path])
-		return
-	var disk := _disk_lookup(path)
-	if disk != null:
-		_cache_store(path, disk)
-		rendered.emit(payload, disk)
-		return
+	if not live_resource:
+		var key := _cache_key(path, content_tag)
+		if _cache.has(key):
+			rendered.emit(payload, _cache[key])
+			return
+	if not bypass_disk:
+		var disk := _disk_lookup(path, content_tag)
+		if disk != null:
+			_cache_store(path, disk, content_tag)
+			rendered.emit(payload, disk)
+			return
 	for it in _queue:
 		if it["path"] == path:
+			# Coalesce same-path requests: the render loads at execution time,
+			# so the older entry cannot contain a newer resource snapshot than
+			# the replacement. The newest payload wins.
+			it["payload"] = payload
+			it["live"] = it.get("live", false) or live_resource
 			return
-	_queue.append({"payload": payload, "path": path})
+	_queue.append({"payload": payload, "path": path, "live": live_resource})
 	set_process(true)
 
 
@@ -115,7 +286,7 @@ func _process(_delta: float) -> void:
 		else:
 			var img := _render_path(path)
 			if img != null:
-				_finish(path, img, item["payload"])
+				_finish(path, img, item["payload"], not bool(item.get("live", false)))
 			else:
 				failed.emit(item["payload"], path)
 	if _queue.is_empty():
@@ -238,9 +409,20 @@ func _render_path(path: String) -> Image:
 	elif res is Material:
 		var inst := MeshInstance3D.new()
 		var sphere := SphereMesh.new()
+		# EditorMaterialPreviewPlugin vocabulary: a unit sphere centered at
+		# the origin. Materials deliberately do NOT use the generic mesh
+		# framing below — that framing pulls objects back by their depth and
+		# shrinks the ball to less than half the preview width.
+		sphere.radius = 0.95
+		sphere.height = 1.9
 		sphere.radial_segments = 32
 		inst.mesh = sphere
 		inst.material_override = res
+		# Slightly under native unit-sphere size: catalog cards are composed
+		# a touch smaller than Godot's inspector preview, and the tiles must
+		# align pixel-for-pixel with them. 0.96 lands in that shared visual
+		# band without returning to the old undersized mesh framing.
+		inst.scale = Vector3.ONE * 0.96
 		node = inst
 	elif res is PackedScene:
 		node = res.instantiate() as Node3D
@@ -251,7 +433,9 @@ func _render_path(path: String) -> Image:
 		return null
 	_holder.add_child(node)
 	var aabb := _world_aabb(node)
-	var ok := _frame(aabb, node)
+	var ok := true
+	if not (res is Material):
+		ok = _frame(aabb, node)
 	var img: Image = null
 	if ok:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -325,21 +509,22 @@ func _post_process(img: Image) -> void:
 ## image is brought down to _size on its long side first — the rig
 ## renders at 2× (supersample) and decoded images can be huge — and
 ## never upscaled, matching the native previews.
-func _finish(path: String, img: Image, payload: Variant) -> void:
+func _finish(path: String, img: Image, payload: Variant, persist := true) -> void:
 	var s := maxf(img.get_width(), img.get_height())
 	if s > _size:
 		img.resize(maxi(1, int(img.get_width() * _size / s)),
 			maxi(1, int(img.get_height() * _size / s)), Image.INTERPOLATE_LANCZOS)
 	_post_process(img)
-	_disk_store(path, img)
+	if persist:
+		_disk_store(path, img)
 	_cache_store(path, ImageTexture.create_from_image(img))
-	rendered.emit(payload, _cache[path])
+	rendered.emit(payload, _cache[_cache_key(path)])
 
 
-func _cache_store(path: String, tex: Texture2D) -> void:
+func _cache_store(path: String, tex: Texture2D, content_tag := "") -> void:
 	if _cache.size() >= CACHE_MAX:
 		_cache.clear()
-	_cache[path] = tex
+	_cache[_cache_key(path, content_tag)] = tex
 
 
 ## MARK: persistent disk cache — mirrors the editor's resthumb scheme:
@@ -366,7 +551,7 @@ func _disk_paths(path: String) -> PackedStringArray:
 	return PackedStringArray([base + ".png", base + ".json"])
 
 
-func _disk_lookup(path: String) -> Texture2D:
+func _disk_lookup(path: String, content_tag := "") -> Texture2D:
 	var dp := _disk_paths(path)
 	if dp.is_empty() or not FileAccess.file_exists(dp[0]) or not FileAccess.file_exists(dp[1]):
 		return null
@@ -375,7 +560,13 @@ func _disk_lookup(path: String) -> Texture2D:
 		return null
 	# Entries written before the supersample pass carry no "render" tag —
 	# regenerate them instead of serving soft 1:1 renders.
-	if int(meta.get("render", -1)) != _size * 2:
+	if int(meta.get("render", -1)) != _size * 2 			or int(meta.get("version", -1)) != RENDER_VERSION:
+		return null
+	# Path+mtime alone cannot represent a material: Inspector state can be
+	# newer than the file, and texture dependencies can change underneath an
+	# unchanged .tres. The entry must have been rendered for exactly the same
+	# live content signature the request sees now.
+	if str(meta.get("tag", "")) != (content_tag if content_tag != "" else _content_tag(path)):
 		return null
 	if int(meta.get("mtime", -1)) != FileAccess.get_modified_time(path):
 		if str(meta.get("md5", "")) != FileAccess.get_md5(path):
@@ -392,8 +583,18 @@ func _disk_store(path: String, img: Image) -> void:
 	var dp := _disk_paths(path)
 	if dp.is_empty():
 		return
-	if img.save_png(dp[0]) == OK:
+	# Multiple renderer instances can answer the same material concurrently.
+	# Never expose a half-written shared PNG: write a per-instance temporary
+	# file first, then move it into place in one filesystem operation.
+	var tmp := "%s.%d.tmp" % [dp[0], get_instance_id()]
+	if img.save_png(tmp) != OK:
+		return
+	if FileAccess.file_exists(dp[0]):
+		DirAccess.remove_absolute(dp[0])
+	if DirAccess.rename_absolute(tmp, dp[0]) == OK:
 		_disk_write_meta(dp[1], path)
+	else:
+		DirAccess.remove_absolute(tmp)
 
 
 func _disk_write_meta(meta_path: String, src_path: String) -> void:
@@ -403,5 +604,7 @@ func _disk_write_meta(meta_path: String, src_path: String) -> void:
 			"mtime": FileAccess.get_modified_time(src_path),
 			"md5": FileAccess.get_md5(src_path),
 			"render": _size * 2,
+			"version": RENDER_VERSION,
+			"tag": _content_tag(src_path),
 		}))
 		f.close()
