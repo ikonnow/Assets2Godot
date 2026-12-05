@@ -3,6 +3,7 @@
 [ext_resource type="PackedScene" path="res://addons/assets2godot/a2g/a2g_provider_stage.tscn" id="1"]
 [ext_resource type="Script" path="res://addons/assets2godot/a2g/a2g_preview_scene.gd" id="2"]
 [ext_resource type="Texture2D" path="res://addons/assets2godot/a2g/a2g_icon.svg" id="3"]
+[ext_resource type="Script" path="res://addons/assets2godot/a2g/a2g_coverflow.gd" id="4"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 
@@ -281,5 +282,9 @@ provider = "polyhaven"
 [node name="AmbientcgStage" parent="." instance=ExtResource("1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 0, -16)
 provider = "ambientcg"
+
+[node name="CoverFlow" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 14)
+script = ExtResource("4")]
 
 [node name="AutoPlaced" type="Node3D" parent="."]

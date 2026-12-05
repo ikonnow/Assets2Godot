@@ -2,7 +2,7 @@
 extends PopupPanel
 ## The compact right-click tile for remote-provider cards: the asset
 ## title, the file/format picker and a Download action, plus a row of
-## secondary actions (details link, provider page, copy URL, reveal the
+## secondary actions (details link, provider page, reveal the
 ## downloaded folder) — the details popup's footer as a small tile
 ## floating under the cursor.
 ##
@@ -13,25 +13,63 @@ extends PopupPanel
 ## file list needs a fetch may answer late — the picker waits on
 ## "Loading…" until then.
 
+const MatInst = preload("res://addons/assets2godot/a2g/a2g_material_instances.gd")
+const MatPrev = preload("res://addons/assets2godot/a2g/a2g_material_previews.gd")
+
 var _title: Label
 var _options: OptionButton
 var _dl_btn: Button
 var _note: Label
 var _actions: HBoxContainer
+var _car_thumb: TextureRect
+var _car_left: Button
+var _car_right: Button
+var _car_root := ""
+var _car_listener := Callable()
+var _preview_listener := Callable()
 var _entry := {}
 var _card: Control
 
 
 func _ready() -> void:
 	var edscale := EditorInterface.get_editor_scale()
+	# The panel speaks the cards' language: rounded corners, a real
+	# padding frame — compact but consistent, never the square default.
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = get_theme_color("base_color", "Editor").darkened(0.18)
+	panel.set_corner_radius_all(int(8 * edscale))
+	panel.set_border_width_all(maxi(1, int(1 * edscale)))
+	panel.border_color = get_theme_color("contrast_color", "Editor")
+	var pad := int(10 * edscale)
+	panel.content_margin_left = pad
+	panel.content_margin_right = pad
+	panel.content_margin_top = pad
+	panel.content_margin_bottom = pad
+	add_theme_stylebox_override("panel", panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", int(8 * edscale))
 	add_child(box)
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", int(2 * edscale))
+	box.add_child(title_row)
+	_car_left = _arrow_btn("ArrowLeft", "Previous variation", -1)
+	_car_left.visible = false
+	title_row.add_child(_car_left)
+	_car_thumb = TextureRect.new()
+	_car_thumb.custom_minimum_size = Vector2.ONE * 34 * edscale
+	_car_thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_car_thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_car_thumb.visible = false
+	title_row.add_child(_car_thumb)
 	_title = Label.new()
 	_title.clip_text = true
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title.add_theme_font_size_override("font_size",
 		get_theme_font_size("font_size", "Label") + 1)
-	box.add_child(_title)
+	title_row.add_child(_title)
+	_car_right = _arrow_btn("ArrowRight", "Next variation", 1)
+	_car_right.visible = false
+	title_row.add_child(_car_right)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", int(6 * edscale))
 	box.add_child(row)
@@ -56,6 +94,18 @@ func _ready() -> void:
 	_actions.alignment = BoxContainer.ALIGNMENT_END
 	_actions.add_theme_constant_override("separation", int(2 * edscale))
 	box.add_child(_actions)
+	# Same family state as the card dots: an arrow press here re-marks
+	# every card of this family through the shared listener.
+	_car_listener = func(changed_root: String):
+		if changed_root == _car_root:
+			_rebuild_carousel()
+	MatInst.add_listener(_car_listener)
+	_preview_listener = func(path: String, material: Material):
+		if _car_root != "" and path == MatInst.active_for(_car_root):
+			_queue_carousel_preview(path, material)
+	var mat_hub := MatPrev.hub()
+	if mat_hub != null and not mat_hub.material_preview_dirty.is_connected(_preview_listener):
+		mat_hub.material_preview_dirty.connect(_preview_listener)
 
 
 ## Opens the tile under the cursor for the card's remote_* [param entry].
@@ -67,8 +117,9 @@ func open_for(card: Control, entry: Dictionary) -> void:
 	var edscale := EditorInterface.get_editor_scale()
 	_title.text = str(entry.get("remote_title", entry.get("remote_slug", "")))
 	_title.tooltip_text = _title.text
-	_title.custom_minimum_size.x = 240 * edscale
+	_title.custom_minimum_size.x = 170 * edscale
 	_rebuild_actions()
+	_rebuild_carousel()
 	_options.clear()
 	_options.add_item("Loading files…")
 	_options.set_item_metadata(0, null)
@@ -158,7 +209,7 @@ func _on_download() -> void:
 
 
 ## The secondary row, rebuilt per entry: details link, provider page,
-## copy URL, and the reveal action only while a downloaded folder exists.
+## and the downloaded-folder actions only while the folder exists.
 func _rebuild_actions() -> void:
 	for c in _actions.get_children():
 		_actions.remove_child(c)
@@ -174,18 +225,153 @@ func _rebuild_actions() -> void:
 		_actions.add_child(_icon_btn("ExternalLink",
 			"Open on %s" % str(_entry.get("remote_site", "the provider site")),
 			func(): OS.shell_open(url)))
-		_actions.add_child(_icon_btn("ActionCopy", "Copy page URL",
-			func(): DisplayServer.clipboard_set(url)))
 	var dir_cb: Variant = _entry.get("remote_dir")
 	var dir := str(dir_cb.call()) if dir_cb is Callable else ""
 	if not dir.is_empty():
 		_actions.add_child(_icon_btn("Folder", "Show in File Manager",
 			func(): OS.shell_show_in_file_manager(dir)))
+		# Material instancing rides the same gate as the drag contract
+		# (a2g_ui._material_file_for): kind material/texture plus a
+		# material file on disk. Sits before Remove — destructive stays
+		# the rightmost action.
+		if str(_entry.get("remote_kind", "")).to_lower() in ["material", "texture"] \
+				and MatInst.material_file_in(dir) != "":
+			_actions.add_child(_icon_btn("Duplicate",
+				"New material instance — a variation .tres next to the material, ready to edit in the inspector",
+				func(): _create_instance(dir), "Inst."))
 		var delete_cb: Variant = _entry.get("remote_delete")
 		if delete_cb is Callable:
 			_actions.add_child(_icon_btn("Remove",
 				"Delete downloaded files (moves to system trash)",
 				func(): _confirm_delete(dir, delete_cb)))
+
+
+## One click = one instance: written next to the root material, then the
+## tile closes and the FileSystem dock reveals the new file — the
+## import dialog's scan+navigate pair. Editing is the inspector's job.
+func _create_instance(dir: String) -> void:
+	var mat_file := MatInst.material_file_in(dir)
+	if mat_file == "":
+		return
+	var new_path := MatInst.create_instance(mat_file)
+	if new_path == "":
+		_set_note("Couldn't create a material instance — see the output log.")
+		return
+	hide()
+	# scan() is async — a bare navigate would race it on big projects,
+	# so navigation runs once immediately (fast scans) and once more
+	# when the scan settles. The scan itself still refreshes the
+	# downloads panes listening to filesystem_changed.
+	var efs := EditorInterface.get_resource_filesystem()
+	var fsd := EditorInterface.get_file_system_dock()
+	# Only the scan-settled navigate: a freshly written instance is always
+	# a filesystem change, so the signal always fires — and the immediate
+	# one would error noisily for a path the scan hasn't registered yet
+	# (gdignore'd test fixtures never register at all — the get_file_type
+	# guard keeps both cases silent).
+	if fsd != null and efs != null:
+		efs.filesystem_changed.connect(func():
+			if efs.get_file_type(new_path) != "":
+				fsd.navigate_to_path(new_path), CONNECT_ONE_SHOT)
+	if efs != null:
+		efs.scan()
+
+
+## MARK: variation carousel
+#
+## Families with 2+ members turn the tile's title row into the stepping
+## control: arrows left/right around the active variation's sphere
+## preview, and the title itself IS the variation's name — a separate
+## row would duplicate what the title already says. The arrows never
+## wrap — first position shows only "next", last only "previous", so
+## the row itself says where the ends are. The pick is shared session
+## state (MatInst): the card dots follow live, the next drag carries it.
+
+func _exit_tree() -> void:
+	if _car_listener.is_valid():
+		MatInst.remove_listener(_car_listener)
+	if _preview_listener.is_valid():
+		var mat_hub := MatPrev.existing_hub()
+		if mat_hub != null and mat_hub.material_preview_dirty.is_connected(_preview_listener):
+			mat_hub.material_preview_dirty.disconnect(_preview_listener)
+
+
+func _arrow_btn(icon_name: String, tip: String, dir: int) -> Button:
+	var b := _icon_btn(icon_name, tip, func(): _step_variation(dir))
+	b.flat = true
+	return b
+
+
+func _step_variation(dir: int) -> void:
+	if _car_root == "":
+		return
+	var family := MatInst.family_of(_car_root)
+	if family.size() < 2:
+		return
+	var idx := family.find(MatInst.active_for(_car_root))
+	var next := clampi(idx + dir, 0, family.size() - 1)
+	if next != idx:
+		MatInst.set_active(_car_root, family[next])
+
+
+## Rebuilds the row from file state — the same self-healing rule as the
+## card dots: membership is re-read every time, so a deleted variation
+## or a freshly created one never leaves the row stale.
+func _rebuild_carousel() -> void:
+	_car_root = ""
+	_car_left.visible = false
+	_car_right.visible = false
+	_car_thumb.visible = false
+	var dir_cb: Variant = _entry.get("remote_dir")
+	if not dir_cb is Callable:
+		return
+	var dir := str(dir_cb.call())
+	if dir == "" or str(_entry.get("remote_kind", "")).to_lower() not in ["material", "texture"]:
+		return
+	var root := MatInst.material_file_in(dir)
+	if root == "":
+		return
+	var family := MatInst.family_of(root)
+	if family.size() < 2:
+		return
+	_car_root = root
+	var active := MatInst.active_for(root)
+	var idx := maxi(family.find(active), 0)
+	# The variation owns the title row: its name replaces the asset
+	# title (the asset's stem is its prefix anyway), the arrows step it
+	# without wrapping — the missing arrow IS the end-of-list cue.
+	var display := active.get_file().get_basename()
+	_title.text = display
+	_title.tooltip_text = display
+	_car_left.visible = idx > 0
+	_car_right.visible = idx < family.size() - 1
+	_car_thumb.tooltip_text = display
+	if has_theme_icon("StandardMaterial3D", "EditorIcons"):
+		_car_thumb.texture = get_theme_icon("StandardMaterial3D", "EditorIcons")
+	_queue_carousel_preview(active, null)
+	_car_thumb.visible = true
+
+
+func _queue_carousel_preview(path: String, material: Material = null) -> void:
+	if not path.begins_with("res://"):
+		return
+	var previewer := EditorInterface.get_resource_previewer()
+	if previewer == null:
+		return
+	if material == null:
+		material = ResourceLoader.load(path) as Material
+	if material != null:
+		previewer.queue_edited_resource_preview(material, self, "_on_carousel_preview", path)
+	else:
+		previewer.queue_resource_preview(path, self, "_on_carousel_preview", path)
+
+
+func _on_carousel_preview(path: String, preview: Texture2D, thumbnail: Texture2D, userdata: Variant) -> void:
+	if str(userdata) != MatInst.active_for(_car_root):
+		return  # a step happened while the queue worked — stale answer
+	var tex := thumbnail if thumbnail != null else preview
+	if tex != null:
+		_car_thumb.texture = tex
 
 
 ## The destructive action never runs silently: a confirm dialog in the
@@ -195,8 +381,16 @@ func _confirm_delete(dir: String, delete_cb: Callable) -> void:
 	hide()
 	var confirm := ConfirmationDialog.new()
 	confirm.title = "Delete downloaded files"
-	confirm.dialog_text = "Delete the downloaded files for \"%s\"?\n%s\n\nThe folder is moved to the system trash." \
-		% [_title.text, dir]
+	var text := "Delete the downloaded files for \"%s\"?\n%s" % [_title.text, dir]
+	# Instances are user-authored files inside provider-managed territory
+	# — the only ones the trash would take that the provider can't
+	# re-deliver, so they earn an explicit count in the warning.
+	var inst := MatInst.instances_in(dir)
+	if not inst.is_empty():
+		text += "\n\nThe folder contains %d material instance%s — your own variations — which will be deleted too." \
+			% [inst.size(), "" if inst.size() == 1 else "s"]
+	text += "\n\nThe folder is moved to the system trash."
+	confirm.dialog_text = text
 	confirm.ok_button_text = "Delete"
 	confirm.confirmed.connect(func():
 		delete_cb.call()
@@ -206,12 +400,16 @@ func _confirm_delete(dir: String, delete_cb: Callable) -> void:
 	confirm.popup_centered()
 
 
-func _icon_btn(icon_name: StringName, tooltip: String, on_press: Callable) -> Button:
+func _icon_btn(icon_name: StringName, tooltip: String, on_press: Callable, fallback_text := "") -> Button:
 	var b := Button.new()
 	b.theme_type_variation = "FlatButton"
 	var theme := EditorInterface.get_editor_theme()
 	if theme and theme.has_icon(icon_name, &"EditorIcons"):
 		b.icon = theme.get_icon(icon_name, &"EditorIcons")
+	elif fallback_text != "":
+		# A missing editor icon must not leave a blank button — the
+		# fallback keeps the action readable on any theme/version.
+		b.text = fallback_text
 	b.tooltip_text = tooltip
 	b.pressed.connect(on_press)
 	return b

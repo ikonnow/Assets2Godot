@@ -719,7 +719,7 @@ func _queue_thumb(asset: Dictionary) -> void:
 ## map never holds dead refs. ambientCG thumbs never use the HDR fill.
 func _push_thumb(slug: String, tex: Texture2D) -> void:
 	var card: Control = _cards.get(slug)
-	if is_instance_valid(card):
+	if is_instance_valid(card) and not bool(card.get_meta("a2g_material_thumb", false)):
 		card.call("set_thumb_texture", tex, false)
 	if not _thumb_watchers.has(slug):
 		return
@@ -728,7 +728,8 @@ func _push_thumb(slug: String, tex: Texture2D) -> void:
 	# before is_instance_valid ever gets to prune it.
 	for c in _thumb_watchers[slug]:
 		if is_instance_valid(c):
-			c.call("set_thumb_texture", tex, false)
+			if not bool(c.get_meta("a2g_material_thumb", false)):
+				c.call("set_thumb_texture", tex, false)
 			alive.append(c)
 	if alive.is_empty():
 		_thumb_watchers.erase(slug)

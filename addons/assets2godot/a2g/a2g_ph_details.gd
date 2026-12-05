@@ -1,8 +1,7 @@
 @tool
 extends AcceptDialog
 ## The Polyhaven asset popup — the tab's version of the gallery's
-## asset_details: big render on the left with the CC0 badge (the site's
-## only "plan"), the type, title, parameter rows and clickable tags on
+## asset_details: big render on the left, the type, title, parameter rows and clickable tags on
 ## the right, and a footer with the file picker + Download action plus
 ## the web/support links. Login, plans and ratings don't exist at
 ## polyhaven.com — everything is CC0, so there is no gate.
@@ -16,6 +15,9 @@ signal tag_selected(tag: String)
 signal author_selected(author: String)
 
 const PhApi = preload("res://addons/assets2godot/a2g/polyhaven_api.gd")
+const MatInst = preload("res://addons/assets2godot/a2g/a2g_material_instances.gd")
+const MatPrev = preload("res://addons/assets2godot/a2g/a2g_material_previews.gd")
+const InstDots = preload("res://addons/assets2godot/a2g/a2g_instance_dots.gd")
 const FileReveal = preload("res://addons/assets2godot/ui/file_reveal.gd")
 const ZoomView = preload("res://addons/assets2godot/a2g/a2g_zoom_view.gd")
 const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -27,7 +29,6 @@ var state_getter := Callable()
 
 var _preview: ZoomView
 var _frame: PanelContainer
-var _badge: Label
 var _strip: HBoxContainer
 var _textures := {}
 var _shown_type := ""
@@ -35,6 +36,11 @@ var _description: RichTextLabel
 var _type_label: Label
 var _title_label: Label
 var _heading: VBoxContainer
+var _switcher
+var _switcher_root := ""
+var _thumbs: Node
+var _matinst_listener := Callable()
+var _preview_listener := Callable()
 var _panes: HBoxContainer
 var _right: VBoxContainer
 var _params: GridContainer
@@ -65,7 +71,7 @@ func _ready() -> void:
 	_panes.add_theme_constant_override("separation", int(16 * edscale))
 	content.add_child(_panes)
 
-	# Left: framed preview with the CC0 badge, a strip for the frames we
+	# Left: framed preview, a strip for the frames we
 	# have (primary render + the card thumb), the description under it.
 	var left := VBoxContainer.new()
 	_panes.add_child(left)
@@ -80,25 +86,6 @@ func _ready() -> void:
 	_preview = ZoomView.new()
 	_preview.custom_minimum_size = Vector2.ONE * 400 * edscale
 	_frame.add_child(_preview)
-	_badge = Label.new()
-	_badge.text = "CC0"
-	_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_badge.add_theme_color_override("font_color", get_theme_color("base_color", "Editor"))
-	var bs := StyleBoxFlat.new()
-	bs.bg_color = get_theme_color("accent_color", "Editor")
-	bs.set_corner_radius_all(int(8 * edscale))
-	bs.content_margin_left = 6 * edscale
-	bs.content_margin_right = 6 * edscale
-	_badge.add_theme_stylebox_override("normal", bs)
-	_badge.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_badge.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_badge.offset_left = -6 * edscale
-	_badge.offset_right = -6 * edscale
-	_badge.offset_top = -6 * edscale
-	_badge.offset_bottom = -6 * edscale
-	_badge.mouse_filter = Control.MOUSE_FILTER_PASS
-	_preview.add_child(_badge)
 	_strip = HBoxContainer.new()
 	_strip.alignment = BoxContainer.ALIGNMENT_CENTER
 	# Reserve the strip height up front — the render's second thumb button
@@ -136,6 +123,32 @@ func _ready() -> void:
 	_params.add_theme_constant_override("h_separation", int(16 * edscale))
 	_params.add_theme_constant_override("v_separation", 0)
 	_right.add_child(_params)
+	# The family switcher sits between heading and params: same dots as
+	# the cards, same shared pick — a variation chosen here is the one
+	# the next drag carries. Self-hides until the family has 2+ members.
+	_switcher = InstDots.new()
+	_switcher.dot_size = InstDots.DETAILS_DOT_SIZE
+	_switcher.left_aligned = true
+	_switcher.max_visible = 8
+	_switcher.visible = false
+	var switcher_margin := MarginContainer.new()
+	switcher_margin.add_theme_constant_override("margin_top", int(3 * edscale))
+	switcher_margin.add_theme_constant_override("margin_bottom", int(6 * edscale))
+	switcher_margin.add_child(_switcher)
+	_right.add_child(switcher_margin)
+	_right.move_child(switcher_margin, _heading.get_index() + 1)
+	_switcher.variation_activated.connect(_on_switcher_variation_activated)
+	var A2GThumbs = preload("res://addons/assets2godot/a2g/a2g_thumbs.gd")
+	_thumbs = A2GThumbs.new()
+	add_child(_thumbs)
+	_thumbs.rendered.connect(_on_variation_rendered)
+	_ensure_matinst_listener()
+	_preview_listener = func(path: String, _material: Material):
+		if _switcher_root != "" and path == MatInst.active_for(_switcher_root):
+			_render_active_variation(true)
+	var mat_hub := MatPrev.hub()
+	if mat_hub != null and not mat_hub.material_preview_dirty.is_connected(_preview_listener):
+		mat_hub.material_preview_dirty.connect(_preview_listener)
 	_tags_row = HBoxContainer.new()
 	_tags_row.add_theme_constant_override("separation", int(16 * edscale))
 	_right.add_child(_tags_row)
@@ -314,15 +327,22 @@ func _fetch_preview(slug: String) -> void:
 		if err != OK:
 			err = img.load_jpg_from_buffer(body)
 		if err == OK:
-			o._textures["primary"] = ImageTexture.create_from_image(img)
-			# The thumb was only a placeholder while the render streamed in —
-			# once the better one exists it's the only frame the dialog shows.
-			o._textures.erase("thumb")
-			o._set_frame("primary")
-			o._rebuild_strip())
+			o._primary_loaded(ImageTexture.create_from_image(img)))
 	if _req.request(PhApi.preview_url(slug, 2048), [PhApi.UA_HEADER]) != OK:
 		_req.queue_free()
 		_req = null
+
+
+## Accept the streamed provider render unless a variation is already in
+## charge. Provider downloads are slower than the local material rig, so
+## without this ordering rule the correct variation can flash first and then
+## be overwritten by stale catalog art.
+func _primary_loaded(texture: Texture2D) -> void:
+	_textures["primary"] = texture
+	_textures.erase("thumb")
+	if _shown_type != "variation":
+		_set_frame("primary")
+	_rebuild_strip()
 
 
 func _set_frame(type: String) -> void:
@@ -452,7 +472,9 @@ func _fill_files(res_hint: String) -> void:
 
 ## Download / Downloading… / Show File — the tab answers via state_getter.
 func refresh_state() -> void:
+	_ensure_matinst_listener()
 	var st: Dictionary = state_getter.call() if state_getter.is_valid() else {}
+	_refresh_switcher(st)
 	_action.disabled = false
 	if st.get("downloading", false):
 		_action.text = "Downloading…"
@@ -519,3 +541,95 @@ static func _thousands(n: int) -> String:
 		out = " " + s.right(3) + out
 		s = s.left(s.length() - 3)
 	return ("-" if n < 0 else "") + s + out
+
+
+## The details surface of the same family state the cards and the quick
+## tile share: resolve the download dir's material family and hand it to
+## the dots. Type gate matches the tile's; material_file_in is the real
+## filter — folders without a material .tres never grow the row.
+func _refresh_switcher(st: Dictionary) -> void:
+	if _switcher == null:
+		return
+	var dir := str(st.get("dir", ""))
+	if dir == "" or str(asset.get("type", "")).to_lower() not in ["material", "texture"]:
+		_switcher_root = ""
+		_switcher.setup("")
+		return
+	_switcher_root = MatInst.material_file_in(dir)
+	_switcher.setup(_switcher_root)
+	# Consistency with cards/quick tile: if a variation is already active when
+	# the popup opens, the large preview starts there too — not on stale
+	# provider catalog art. Provider imagery remains available through the
+	# popup's normal frame controls.
+	_render_active_variation()
+
+
+## MARK: variation preview
+#
+# Clicking a variation dot anywhere (this popup's row, a card, the quick
+# tile) renders the active member's material sphere into the big preview
+# as the strip's "variation" frame — the provider render stays one strip
+# toggle away. Renders go through the popup's own a2g_thumbs rig: same
+# engine-preview lighting, disk-cached per file content, so stepping
+# back and forth costs nothing after the first pass.
+
+func _exit_tree() -> void:
+	if _matinst_listener.is_valid():
+		MatInst.remove_listener(_matinst_listener)
+	if _preview_listener.is_valid():
+		var mat_hub := MatPrev.existing_hub()
+		if mat_hub != null and mat_hub.material_preview_dirty.is_connected(_preview_listener):
+			mat_hub.material_preview_dirty.disconnect(_preview_listener)
+
+
+## Named rather than lambda-bound listener: hot-reloading a popup script
+## must not turn registration into a different Callable identity. Re-adding
+## is harmless because a2g_material_instances deduplicates listeners.
+func _ensure_matinst_listener() -> void:
+	_matinst_listener = _on_matinst_active_changed
+	MatInst.add_listener(_matinst_listener)
+
+
+func _on_matinst_active_changed(changed_root: String) -> void:
+	if changed_root == _switcher_root and visible:
+		_render_active_variation()
+
+
+## The popup's own dot row is the most direct possible activation path.
+## The global listener normally renders the same request first; then this
+## merely coalesces/hits the same material request. If hot reload or a
+## plugin update dropped the central registration while this popup stayed
+## open, this local event still guarantees the click switches the preview
+## and re-heals the cross-surface listener for subsequent external picks.
+func _on_switcher_variation_activated(_root_path: String, _member_path: String) -> void:
+	# The global listener normally already made this same request during
+	# set_active(). Only render here when that registration was absent —
+	# otherwise every warm click would do the content-signature/cache/UI
+	# application work twice.
+	var had_global_listener := MatInst.has_listener(_matinst_listener)
+	_ensure_matinst_listener()
+	if not had_global_listener:
+		_render_active_variation()
+
+
+func _render_active_variation(force_refresh := false) -> void:
+	if _switcher_root == "" or _thumbs == null:
+		return
+	var active := MatInst.active_for(_switcher_root)
+	if active == "" or not FileAccess.file_exists(active):
+		return
+	_thumbs.request_material(active, active, force_refresh)
+
+
+func _on_variation_rendered(payload: Variant, texture: Texture2D) -> void:
+	# Stale answers drop: the pick may have moved on while the rig worked.
+	if str(payload) != MatInst.active_for(_switcher_root):
+		return
+	# Straight into the big preview — deliberately NOT a strip frame:
+	# stacking provider render and variation spheres as peers made the
+	# strip read as a gallery of equals, which it is not. The variation
+	# dots above are the switching UI; opening the popup starts at the shared
+	# active variation rather than stale provider art.
+	_shown_type = "variation"
+	_preview.texture = texture
+	_rebuild_strip()
