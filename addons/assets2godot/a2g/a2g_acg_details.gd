@@ -20,8 +20,13 @@ const MatPrev = preload("res://addons/assets2godot/a2g/a2g_material_previews.gd"
 const InstDots = preload("res://addons/assets2godot/a2g/a2g_instance_dots.gd")
 const FileReveal = preload("res://addons/assets2godot/ui/file_reveal.gd")
 const ZoomView = preload("res://addons/assets2godot/a2g/a2g_zoom_view.gd")
+const MediaRail = preload("res://addons/assets2godot/a2g/a2g_details_media_rail.gd")
+const PreviewMedia = preload("res://addons/assets2godot/a2g/a2g_preview_media.gd")
 const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const DESCRIPTION_MAX_HEIGHT := 200
+## Details renders are on-demand and much larger than card/dot thumbs; the
+## renderer keys memory and disk cache entries by this independent size.
+const DETAILS_VARIATION_RENDER_SIZE := 768
 
 var asset: Dictionary = {}
 ## Returns {"dir": "…" if downloaded else "", "downloading": bool}.
@@ -30,8 +35,15 @@ var state_getter := Callable()
 var _preview: ZoomView
 var _frame: PanelContainer
 var _strip: HBoxContainer
+var _media_rail
 var _textures := {}
 var _shown_type := ""
+## Explicit details preview state: variation, provider_fallback, map:<key>, view:<id>.
+var preview_state := PreviewMedia.STATE_PROVIDER_FALLBACK
+var _media_textures := {}
+var _media_req: HTTPRequest
+var _media_token := 0
+var _raw_files: Variant = null
 var _description: RichTextLabel
 var _type_label: Label
 var _title_label: Label
@@ -93,6 +105,10 @@ func _ready() -> void:
 	_strip = HBoxContainer.new()
 	_strip.alignment = BoxContainer.ALIGNMENT_CENTER
 	left.add_child(_strip)
+	_media_rail = MediaRail.new()
+	_media_rail.visible = false
+	_media_rail.media_activated.connect(_on_media_activated)
+	left.add_child(_media_rail)
 	_description = RichTextLabel.new()
 	_description.fit_content = true
 	_description.bbcode_enabled = true
@@ -309,10 +325,15 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 	_fill_params()
 	_fill_tags()
 	_fill_files(res_hint)
+	_configure_media_rail()
 
 	_textures.clear()
 	_shown_type = ""
+	preview_state = PreviewMedia.STATE_PROVIDER_FALLBACK
+	_media_token += 1
+	_media_textures.clear()
 	_preview.texture = null
+	_update_zoom_policy()
 	if thumb != null:
 		_textures["thumb"] = thumb
 		_set_frame("thumb")
@@ -414,14 +435,18 @@ func _fetch_preview(url: String) -> void:
 func _primary_loaded(texture: Texture2D) -> void:
 	_textures["primary"] = texture
 	_textures.erase("thumb")
-	if _shown_type != "variation":
+	if preview_state == PreviewMedia.STATE_PROVIDER_FALLBACK:
 		_set_frame("primary")
 	_rebuild_strip()
 
 
 func _set_frame(type: String) -> void:
 	_shown_type = type
+	preview_state = PreviewMedia.STATE_PROVIDER_FALLBACK
 	_preview.texture = _textures.get(type)
+	if _media_rail != null:
+		_media_rail.mark_selected(PreviewMedia.STATE_PROVIDER_FALLBACK)
+	_update_zoom_policy()
 	for b in _strip.get_children():
 		b.set_pressed_no_signal(b.get_meta("type") == type)
 
@@ -442,11 +467,162 @@ func _rebuild_strip() -> void:
 		b.expand_icon = true
 		b.icon = _textures[type]
 		b.toggle_mode = true
+		var accent := get_theme_color("accent_color", "Editor") if has_theme_color("accent_color", "Editor") else Color(0.35, 0.6, 1.0)
+		PreviewMedia.apply_outline_selection(b, accent)
 		b.button_pressed = type == _shown_type
 		b.tooltip_text = "Render" if type == "primary" else "Thumbnail"
 		b.pressed.connect(_set_frame.bind(type))
 		_strip.add_child(b)
 
+
+
+## Populate the shared canonical rails. Extraction stays in the provider API
+## layer; this popup only consumes the normalized media entries.
+func _configure_media_rail() -> void:
+	if _media_rail == null:
+		return
+	var map_entries: Array = AcgApi.texture_media_entries(asset)
+	var view_entries: Array = AcgApi.surface_preview_view_entries(asset)
+	var fallbacks := [str(asset.get("thumbnail_url", "")), str(asset.get("preview_url", ""))]
+	_media_rail.set_media(map_entries, view_entries, fallbacks)
+	for entry in view_entries:
+		if bool(entry.get("probe", false)):
+			var state := PreviewMedia.state_for_view(entry.get("id", ""))
+			_media_rail.set_state_visible(state, false)
+			_probe_media_entry(entry, str(asset.get("slug", "")))
+
+
+## Optional provider renders are candidates, not catalog promises. Probe the
+## tiny CDN variant and discard missing entries; only real views stay visible.
+func _probe_media_entry(entry: Dictionary, slug: String) -> void:
+	var url := str(entry.get("thumb_url", entry.get("url", "")))
+	if url == "":
+		return
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	get_tree().root.add_child(req)
+	var state := PreviewMedia.state_for_view(entry.get("id", ""))
+	var rw := weakref(req)
+	var wr := weakref(self)
+	req.request_completed.connect(func(_r, code, _h, _body):
+		var r = rw.get_ref()
+		if r != null:
+			r.queue_free()
+		var o = wr.get_ref()
+		if o == null:
+			return
+		if str(o.asset.get("slug", "")) != slug:
+			return
+		if o._media_rail == null:
+			return
+		if code == 200:
+			o._media_rail.set_state_visible(state, true)
+		else:
+			o._media_rail.remove_state(state))
+	if req.request(url, [AcgApi.UA_HEADER], HTTPClient.METHOD_HEAD) != OK:
+		req.queue_free()
+
+
+func _update_zoom_policy() -> void:
+	if _preview == null:
+		return
+	var px := 0
+	if _preview.texture != null:
+		px = int(_preview.texture.get_size().x)
+	_preview.interaction_enabled = PreviewMedia.zoom_enabled_for_state(preview_state, px)
+
+
+func _on_media_activated(state: String) -> void:
+	if _media_rail == null or not _media_rail.entries.has(state):
+		return
+	_media_token += 1
+	var token := _media_token
+	preview_state = state
+	_shown_type = state
+	_media_rail.mark_selected(state)
+	if _media_textures.has(state):
+		_preview.texture = _media_textures[state]
+		_update_zoom_policy()
+		return
+	var entry: Dictionary = _media_rail.entries[state]
+	var url := str(entry.get("url", entry.get("full_url", "")))
+	_fetch_media(state, url, token)
+
+
+## Lazy full-image fetch for one rail state. The token and current state are
+## checked at completion: a slow map/view answer can never steal the frame
+## after the user picked another variation, map or provider fallback.
+func _fetch_media(state: String, url: String, token: int) -> void:
+	if url == "":
+		_media_rail.remove_state(state)
+		return
+	if _media_req != null:
+		_media_req.cancel_request()
+		_media_req.queue_free()
+	_media_req = HTTPRequest.new()
+	_media_req.timeout = 30.0
+	get_tree().root.add_child(_media_req)
+	var req := _media_req
+	var rw := weakref(req)
+	var wr := weakref(self)
+	req.request_completed.connect(func(_r, code, _h, body):
+		var r = rw.get_ref()
+		if r != null:
+			r.queue_free()
+		var o = wr.get_ref()
+		if o == null:
+			return
+		o._media_req = null
+		if token != o._media_token:
+			return
+		if code != 200:
+			o._media_answer_failed(state, url, token)
+			return
+		var img := Image.new()
+		var err := img.load_png_from_buffer(body)
+		if err != OK:
+			err = img.load_webp_from_buffer(body)
+		if err != OK:
+			err = img.load_jpg_from_buffer(body)
+		if err != OK:
+			o._media_answer_failed(state, url, token)
+			return
+		var tex := ImageTexture.create_from_image(img)
+		o._media_textures[state] = tex
+		o._media_rail.set_slot_texture(state, tex)
+		if o.preview_state == state:
+			o._preview.texture = tex
+			o._update_zoom_policy())
+	if _media_req.request(url, [AcgApi.UA_HEADER]) != OK:
+		_media_req.queue_free()
+		_media_req = null
+		_media_failed(state)
+
+
+## CDN map previews are an optimization, not a hard dependency: when one is
+## missing or undecodable, retry the original provider file once before the
+## slot is discarded.
+func _media_answer_failed(state: String, url: String, token: int) -> void:
+	if token != _media_token or _media_rail == null or not _media_rail.entries.has(state):
+		return
+	var entry: Dictionary = _media_rail.entries[state]
+	var fallback := str(entry.get("full_url", ""))
+	if fallback != "" and fallback != url:
+		entry["url"] = fallback
+		_media_rail.entries[state] = entry
+		_fetch_media(state, fallback, token)
+		return
+	_media_failed(state)
+
+
+func _media_failed(state: String) -> void:
+	if _media_rail != null:
+		_media_rail.remove_state(state)
+	if preview_state == state:
+		if _textures.has("primary"):
+			_set_frame("primary")
+		elif _textures.has("thumb"):
+			_set_frame("thumb")
 
 ## Parameter rows like the site's asset page — only what exists shows.
 ## Children are removed before freeing: a queued child still counts in
@@ -685,12 +861,18 @@ func _render_active_variation(force_refresh := false) -> void:
 	var active := MatInst.active_for(_switcher_root)
 	if active == "" or not FileAccess.file_exists(active):
 		return
-	_thumbs.request_material(active, active, force_refresh)
+	preview_state = PreviewMedia.STATE_VARIATION
+	_shown_type = "variation"
+	if _media_rail != null:
+		_media_rail.mark_selected(PreviewMedia.STATE_VARIATION)
+	_thumbs.request_material(active, active, force_refresh, DETAILS_VARIATION_RENDER_SIZE)
 
 
 func _on_variation_rendered(payload: Variant, texture: Texture2D) -> void:
 	# Stale answers drop: the pick may have moved on while the rig worked.
 	if str(payload) != MatInst.active_for(_switcher_root):
+		return
+	if preview_state != PreviewMedia.STATE_VARIATION:
 		return
 	# Straight into the big preview — deliberately NOT a strip frame:
 	# stacking provider render and variation spheres as peers made the
@@ -698,5 +880,9 @@ func _on_variation_rendered(payload: Variant, texture: Texture2D) -> void:
 	# dots above are the switching UI; opening the popup starts at the shared
 	# active variation rather than stale provider art.
 	_shown_type = "variation"
+	preview_state = PreviewMedia.STATE_VARIATION
 	_preview.texture = texture
+	if _media_rail != null:
+		_media_rail.mark_selected(PreviewMedia.STATE_VARIATION)
+	_update_zoom_policy()
 	_rebuild_strip()

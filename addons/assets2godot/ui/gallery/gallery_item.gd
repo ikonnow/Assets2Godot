@@ -247,10 +247,18 @@ func _shared_styles() -> Dictionary:
 	# The editor's PanelBackgroundButton look with rounded corners and no
 	# margins, so the thumbnail reaches the card's edges.
 	for i in STATES.size():
-		var box: StyleBoxFlat = bases[i].duplicate() if bases[i] is StyleBoxFlat else StyleBoxFlat.new()
+		var state: String = STATES[i]
+		# Pressed cards must not flash the editor accent fill over the
+		# thumbnail. Keep the normal card surface and use the accent only as
+		# an outline; remote detail rails follow the same rule.
+		var source_index := 0 if state in ["pressed", "hover_pressed"] else i
+		var box: StyleBoxFlat = bases[source_index].duplicate() if bases[source_index] is StyleBoxFlat else StyleBoxFlat.new()
 		box.set_corner_radius_all(radius)
 		box.set_content_margin_all(0)
-		_styles[STATES[i]] = box
+		if state in ["pressed", "hover_pressed"]:
+			box.set_border_width_all(maxi(1, int(FRAME_WIDTH * edscale)))
+			box.border_color = get_theme_color("accent_color", "Editor")
+		_styles[state] = box
 	# Only the mask's shape shows: the thumbnail with rounded top corners.
 	var mask := StyleBoxFlat.new()
 	mask.bg_color = Color.WHITE
