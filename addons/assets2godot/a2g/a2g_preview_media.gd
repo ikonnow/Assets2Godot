@@ -140,6 +140,41 @@ static func selection_outline_style(accent: Color, width := 2, radius := 4) -> S
 
 
 static func apply_outline_selection(button: Button, accent: Color) -> void:
+	# Gallery slots are image tiles, not rectangular editor buttons. Normal
+	# states stay transparent; hover/focus/selection communicate only through
+	# the same kind of subtle outline the asset cards use.
+	var empty := StyleBoxEmpty.new()
+	button.add_theme_stylebox_override("normal", empty)
+	button.add_theme_stylebox_override("disabled", empty)
+	var hover_accent := Color(accent.r, accent.g, accent.b, 0.45)
+	button.add_theme_stylebox_override("hover", selection_outline_style(hover_accent, 1))
+	button.add_theme_stylebox_override("focus", selection_outline_style(accent, 1))
 	var style := selection_outline_style(accent)
 	button.add_theme_stylebox_override("pressed", style)
 	button.add_theme_stylebox_override("hover_pressed", style)
+
+
+## Link-enabled canonical Maps value for the metadata grid. Links use the
+## editor accent and explicit underline, consistent with the popup's other
+## textual metadata links while making their clickability unambiguous.
+static func map_links(entries: Dictionary, order: Array, accent: Color, on_activate: Callable) -> RichTextLabel:
+	var links := RichTextLabel.new()
+	links.bbcode_enabled = true
+	links.fit_content = true
+	links.scroll_active = false
+	links.meta_underlined = false
+	links.mouse_filter = Control.MOUSE_FILTER_STOP
+	links.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	links.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	links.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var parts := PackedStringArray()
+	var color := accent.to_html(false)
+	for state in order:
+		if not str(state).begins_with("map:") or not entries.has(state):
+			continue
+		var label := str(entries[state].get("label", map_label(str(state).trim_prefix("map:"))))
+		label = label.replace("[", "[lb]")
+		parts.append("[url=%s][color=#%s][u]%s[/u][/color][/url]" % [state, color, label])
+	links.text = ", ".join(parts)
+	links.meta_clicked.connect(func(meta): on_activate.call(str(meta)))
+	return links
