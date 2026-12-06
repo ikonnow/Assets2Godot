@@ -699,7 +699,7 @@ func _show_details(slug: String) -> void:
 		var ext_hint := PhApi.tex_ext_for(_tex_pref(), PhApi.tree_has_alpha(tree))
 		var thumb: Texture2D = _thumb_cache.get(str(asset.get("thumbnail_url", "")))
 		_details.state_getter = _dl_state_for.bind(slug)
-		_details.show_asset(asset, options, thumb, _res_hint, ext_hint)
+		_details.show_asset(asset, options, thumb, _res_hint, ext_hint, tree)
 		_status.text = "")
 
 

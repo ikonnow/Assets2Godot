@@ -28,7 +28,7 @@ const UA_HEADER := "User-Agent: Assets2Godot/0.7.2 (Godot editor plugin)"
 ## The include list the catalog pages fetch — everything the grid and the
 ## details popup need; `downloads` stays lazy (per-asset ?id= fetch).
 const CATALOG_INCLUDE := "type,title,url,releaseDate,shortDescription,longDescription," \
-	+ "tags,colors,dimensions,downloadStatistics,maps,technique,collections,thumbnails"
+	+ "tags,colors,dimensions,downloadStatistics,maps,technique,collections,previews,thumbnails"
 ## API limit cap — pages of this size until offset reaches totalResults.
 const PAGE_SIZE := 500
 ## OptionButton order: [label, type_slug] — the site's own vocabulary,
@@ -196,6 +196,7 @@ static func parse_assets(raw: Variant) -> Array:
 			"downloads_week": int(stats.get("lastWeek", 0)),
 			"downloads_day": int(stats.get("lastDay", 0)),
 			"thumbnails": thumbs,
+			"previews": a.get("previews", []) if a.get("previews") is Array else [],
 			"thumbnail_url": thumb_url(thumbs),
 			"preview_url": preview_url(thumbs),
 		})
@@ -580,3 +581,95 @@ static func short_size(bytes: int) -> String:
 		if bytes >= unit[0]:
 			return "%.*f %s" % [1, bytes / float(unit[0]), unit[1]]
 	return "%d B" % bytes
+
+
+## — Details media extraction (network-free) —
+
+const PreviewMedia = preload("res://addons/assets2godot/a2g/a2g_preview_media.gd")
+const SURFACE_PREVIEW_BASE := "https://f003.backblazeb2.com/file/ambientCG-Web/media/surface-preview"
+
+
+## The website's own surface-preview image URL. These are real JPEG maps
+## independent of the zip downloads; failures are dropped by the details UI.
+static func surface_map_url(slug: String, map_name: String) -> String:
+	return "%s/%s/%s_SQ_%s.jpg" % [SURFACE_PREVIEW_BASE, slug.uri_encode(), slug.uri_encode(), map_name]
+
+
+## Extract the exact raster SurfacePreview URLs embedded in the API's
+## interactive pbr-one preview entries. These URLs carry the provider's cache
+## keys and are more reliable than reconstructing filenames by convention.
+static func surface_preview_urls(asset: Dictionary) -> Dictionary:
+	var out := {}
+	var params := {
+		"color": "color_url", "height": "displacement_url",
+		"normal": "normal_url", "roughness": "roughness_url",
+		"metal": "metallic_url", "ao": "ao_url", "opacity": "opacity_url",
+	}
+	for preview in asset.get("previews", []):
+		if not preview is Dictionary:
+			continue
+		var text := str(preview.get("url", ""))
+		for key in params.keys():
+			if out.has(key):
+				continue
+			var token := str(params[key]) + "="
+			var start := text.find(token)
+			if start < 0:
+				continue
+			start += token.length()
+			var end := text.find("&", start)
+			if end < 0:
+				end = text.length()
+			var url := text.substr(start, end - start).uri_decode()
+			if url != "":
+				out[key] = url
+	return out
+
+
+## Canonical clickable texture-map entries from the catalog's `maps` list.
+static func texture_media_entries(asset: Dictionary) -> Array:
+	var slug := str(asset.get("slug", asset.get("id", "")))
+	if slug == "":
+		return []
+	var seen := {}
+	var exact := surface_preview_urls(asset)
+	var out: Array = []
+	for raw in asset.get("maps", []):
+		var key := PreviewMedia.canonical_map_key(raw)
+		if seen.has(key):
+			continue
+		seen[key] = true
+		var file_map := str(raw)
+		if key == "normal":
+			file_map = "NormalDX"
+		elif key == "color":
+			file_map = "Color"
+		elif key == "height":
+			file_map = "Displacement"
+		else:
+			file_map = file_map.capitalize().replace(" ", "")
+		var url := str(exact.get(key, surface_map_url(slug, file_map)))
+		out.append({"id": "map_" + key, "key": key,
+			"label": PreviewMedia.map_label(key), "url": url,
+			"thumb_url": url, "full_url": url, "kind": "map"})
+	return PreviewMedia.sort_map_entries(out)
+
+
+## Supplementary ambientCG previews are interactive pbr-one pages, not raster
+## images Godot can place in ZoomView. Never pass the shaderball thumbnail off
+## as one of them; only direct raster preview URLs become view entries. When a
+## material only exposes the documented interactive URLs, the honest result is
+## no extra view — its SurfacePreview rasters still fill the canonical map rail.
+static func surface_preview_view_entries(asset: Dictionary) -> Array:
+	var out: Array = []
+	for preview in asset.get("previews", []):
+		if not preview is Dictionary:
+			continue
+		var url := str(preview.get("url", ""))
+		var ext := url.split("#")[0].split("?")[0].get_extension().to_lower()
+		if ext not in ["jpg", "jpeg", "png", "webp"]:
+			continue
+		var kind := str(preview.get("type", "surface")).to_lower().replace("-", "_")
+		out.append({"id": "view_" + kind, "label": kind.capitalize(), "kind": "view",
+			"url": url, "thumb_url": url, "full_url": url})
+	return out

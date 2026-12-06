@@ -113,6 +113,7 @@ static func parse_assets(raw: Variant) -> Array:
 			"categories": a.get("categories", []) if a.get("categories") is Array else [],
 			"tags": a.get("tags", []) if a.get("tags") is Array else [],
 			"thumbnail_url": _s(a.get("thumbnail_url")),
+			"img_version": _s(a.get("img_version")),
 			"download_count": int(a.get("download_count", 0)),
 			"date_published": int(a.get("date_published", 0)),
 			# Detail popup fields — the /assets payload carries the site's
@@ -393,3 +394,192 @@ static func short_size(bytes: int) -> String:
 		if bytes >= unit[0]:
 			return "%.*f %s" % [1, bytes / float(unit[0]), unit[1]]
 	return "%d B" % bytes
+
+
+## — Details media extraction (network-free) —
+
+const PreviewMedia = preload("res://addons/assets2godot/a2g/a2g_preview_media.gd")
+const CONTAINER_FORMATS := ["blend", "gltf", "fbx", "usd", "hdri", "tonemapped", "backplates", "colorchart"]
+
+
+## img_version is a first-class catalog field on current assets; older rows
+## only carry it as the thumbnail's `v` cache-buster. Both are equivalent for
+## building asset_img URLs.
+static func img_version(asset: Dictionary) -> String:
+	var direct := str(asset.get("img_version", ""))
+	if direct != "":
+		return direct
+	for key in ["thumbnail_url", "preview_url"]:
+		var url := str(asset.get(key, ""))
+		var pos := url.find("v=")
+		if pos >= 0:
+			return url.substr(pos + 2).split("&")[0].split("#")[0]
+	return ""
+
+
+static func _versioned(url: String, version: String) -> String:
+	if version == "":
+		return url
+	return url + ("&" if url.contains("?") else "?") + "v=" + version
+
+
+## The CDN mirror used by polyhaven.com's own texture-map strip. It is keyed
+## by asset slug + filename rather than the dl.polyhaven.org folder path.
+static func map_preview_cdn_url(original_url: String, slug: String, version := "") -> String:
+	if original_url == "" or not original_url.contains("dl.polyhaven.org"):
+		return original_url
+	var u := "https://cdn.polyhaven.com/asset_img/map_previews/%s/%s" % [
+		slug.uri_encode(), file_basename(original_url).uri_encode()]
+	return _versioned(u, version)
+
+
+## Pick a leaf {url,size,md5} out of a /files map node. low=true prefers the
+## smallest usable raster preview; low=false prefers 2k and then upward for
+## the zoomable details frame. jpg/jpeg beat png, exr/hdr stay fallbacks.
+static func pick_map_file(node: Variant, low := true) -> Dictionary:
+	if not node is Dictionary:
+		return {}
+	var res_order := RES_ORDER.duplicate()
+	if not low:
+		res_order = ["2k", "1k", "4k", "8k", "16k", "24k", "512"]
+	var ext_order := ["jpg", "jpeg", "png", "webp", "exr", "hdr", "tga"]
+	for res in res_order:
+		var at_res: Variant = node.get(res, null)
+		if not at_res is Dictionary:
+			continue
+		for ext in ext_order:
+			var leaf: Variant = at_res.get(ext, null)
+			if leaf is Dictionary and str(leaf.get("url", "")) != "":
+				return {"url": str(leaf["url"]), "res": res, "ext": ext,
+					"size": int(leaf.get("size", 0))}
+	# Unknown resolution naming still yields a deterministic fallback.
+	for res in node.keys():
+		var at_res: Variant = node[res]
+		if not at_res is Dictionary:
+			continue
+		for ext in ext_order:
+			var leaf: Variant = at_res.get(ext, null)
+			if leaf is Dictionary and str(leaf.get("url", "")) != "":
+				return {"url": str(leaf["url"]), "res": str(res), "ext": ext,
+					"size": int(leaf.get("size", 0))}
+	return {}
+
+
+## Canonical clickable texture-map entries for the details rail. Containers
+## and source formats are excluded; packed ARM/rough_ao maps fill only the
+## canonical slots that have no dedicated map.
+static func texture_media_entries(files: Variant, version := "") -> Array:
+	if not files is Dictionary:
+		return []
+	var slug_hint := ""
+	var direct := {}
+	var packed := {}
+	for raw_key in files.keys():
+		var raw := str(raw_key)
+		var lower := raw.to_lower()
+		if lower in CONTAINER_FORMATS or lower in SKIP_FORMATS:
+			continue
+		if lower in ["arm", "rough_ao", "roughmetal", "ao_rough_metal"]:
+			packed[lower] = files[raw_key]
+			continue
+		var key := PreviewMedia.canonical_map_key(raw)
+		if key == "other" and not lower in MAP_FORMATS:
+			continue
+		if not direct.has(key):
+			direct[key] = files[raw_key]
+	# GL normal is the canonical normal preview when both orientations exist.
+	if files.has("nor_gl"):
+		direct["normal"] = files["nor_gl"]
+	if direct.is_empty() and packed.is_empty():
+		return []
+	# Infer the slug from the first URL — file names are <slug>_<map>_<res>.
+	for node in direct.values():
+		var probe := pick_map_file(node, true)
+		var base := file_basename(str(probe.get("url", ""))).get_basename()
+		if base != "":
+			slug_hint = base.split("_")[0]
+			break
+	# URLs expose the real slug in their folder; filenames with extra underscores
+	# (ArmChair_01) make filename inference unreliable, so prefer the path part.
+	for node in direct.values():
+		var probe := pick_map_file(node, true)
+		var parts := str(probe.get("url", "")).split("/")
+		if parts.size() >= 2:
+			slug_hint = parts[parts.size() - 2]
+			break
+	var out: Array = []
+	for key in direct.keys():
+		var small := pick_map_file(direct[key], true)
+		var large := pick_map_file(direct[key], false)
+		var url := str(small.get("url", ""))
+		if url == "":
+			continue
+		out.append({"id": "map_" + key, "key": key,
+			"label": PreviewMedia.map_label(key),
+			"url": map_preview_cdn_url(url, slug_hint, version),
+			"thumb_url": map_preview_cdn_url(url, slug_hint, version),
+			"full_url": str(large.get("url", url)), "kind": "map"})
+	var packed_targets := {
+		"arm": ["ao", "roughness", "metal"],
+		"rough_ao": ["roughness", "ao"],
+		"roughmetal": ["roughness", "metal"],
+		"ao_rough_metal": ["ao", "roughness", "metal"],
+	}
+	for pkey in packed.keys():
+		var small := pick_map_file(packed[pkey], true)
+		var large := pick_map_file(packed[pkey], false)
+		var url := str(small.get("url", ""))
+		if url == "":
+			continue
+		for key in packed_targets.get(pkey, []):
+			if direct.has(key):
+				continue
+			out.append({"id": "map_" + key, "key": key,
+				"label": PreviewMedia.map_label(key) + " (packed)",
+				"url": map_preview_cdn_url(url, slug_hint, version),
+				"thumb_url": map_preview_cdn_url(url, slug_hint, version),
+				"full_url": str(large.get("url", url)), "kind": "map", "channel": key})
+			direct[key] = packed[pkey]
+	return PreviewMedia.sort_map_entries(out)
+
+
+## Supplementary provider views. Orthographic/clay entries are candidates —
+## the details UI probes them and drops failures, as the catalog does not
+## tell which optional renders exist. HDRI backplates are read only when the
+## /files tree really carries them.
+static func supplemental_view_entries(asset: Dictionary, files: Variant) -> Array:
+	var out: Array = []
+	var slug := str(asset.get("slug", ""))
+	var version := img_version(asset)
+	var type := str(asset.get("type", ""))
+	if type in ["model", "texture"] and slug != "":
+		out.append({"id": "view_clay", "label": "Clay", "kind": "view", "probe": true,
+			"url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/clay.png" % slug.uri_encode(), version),
+			"thumb_url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/clay.png" % slug.uri_encode(), version) + "&height=110&quality=95"})
+		if type == "model":
+			for orth in ["front", "side", "top"]:
+				out.append({"id": "view_orth_" + orth, "label": "Ortho " + orth.capitalize(),
+					"kind": "view", "probe": true,
+					"url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/orth_%s.png" % [slug.uri_encode(), orth], version),
+					"thumb_url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/orth_%s.png" % [slug.uri_encode(), orth], version) + "&height=110&quality=95"})
+	if files is Dictionary:
+		var tone: Variant = files.get("tonemapped", null)
+		if tone is Dictionary and str(tone.get("url", "")) != "":
+			out.append({"id": "view_tonemapped", "label": "Tonemapped", "kind": "view",
+				"url": str(tone["url"])})
+		var backs: Variant = files.get("backplates", null)
+		if backs is Dictionary:
+			for image_key in backs.keys():
+				var leaf := pick_map_file(backs[image_key], false)
+				if str(leaf.get("url", "")) == "" and backs[image_key] is Dictionary:
+					# Some trees are already format leaves rather than res→format.
+					for fmt in backs[image_key].keys():
+						var f: Variant = backs[image_key][fmt]
+						if f is Dictionary and str(f.get("url", "")) != "":
+							leaf = {"url": str(f["url"])}
+							break
+				if str(leaf.get("url", "")) != "":
+					out.append({"id": "view_backplate_" + str(image_key),
+						"label": "Backplate " + str(image_key), "kind": "view",
+						"url": str(leaf["url"])})
+	return out

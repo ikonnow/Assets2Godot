@@ -15,6 +15,14 @@ var texture: Texture2D = null:
 		queue_redraw()
 
 var zoom := 1.0
+## Small catalog fallbacks disable interaction; detailed provider media and
+## high-resolution variation renders enable it again.
+var interaction_enabled := true:
+	set(v):
+		interaction_enabled = v
+		if not v:
+			_dragging = false
+			_fit()
 ## Pan offset applied on top of centering, in view pixels.
 var offset := Vector2.ZERO
 
@@ -96,7 +104,7 @@ func _clamp_offset() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if texture == null:
+	if texture == null or not interaction_enabled:
 		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:

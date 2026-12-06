@@ -102,7 +102,7 @@ func request(payload: Variant, path: String) -> void:
 ## memory only until the resource is saved. [param force_refresh] is the
 ## hub's edit notification: it drops an older same-path render/queue entry
 ## so a slow previous answer cannot overwrite the newer edit.
-func request_material(payload: Variant, path: String, force_refresh := false) -> void:
+func request_material(payload: Variant, path: String, force_refresh := false, render_size := 0) -> void:
 	# Material lookup needs the same content signature for the unsaved check,
 	# memory hit and disk hit. Compute it once per request; hashing it three
 	# times dominated the synchronous cached-click path. Completion still
@@ -112,13 +112,15 @@ func request_material(payload: Variant, path: String, force_refresh := false) ->
 	var live := bool(state.get("live", false))
 	if force_refresh:
 		invalidate(path)
-	_queue_request(payload, path, force_refresh or live, live, str(state.get("tag", "")))
+	_queue_request(payload, path, force_refresh or live, live, str(state.get("tag", "")), render_size)
 
 
-func _cache_key(path: String, content_tag := "") -> String:
+func _cache_key(path: String, content_tag := "", render_size := 0) -> String:
 	if content_tag == "":
 		content_tag = _content_tag(path)
-	return "%s#rv%d#%s" % [path, RENDER_VERSION, content_tag]
+	if render_size <= 0:
+		render_size = _size
+	return "%s#rv%d#s%d#%s" % [path, RENDER_VERSION, render_size, content_tag]
 
 
 ## Materials need a live-state signature, not just mtime: inspector edits can
@@ -245,34 +247,38 @@ func _nested_resource_tag(r: Resource, seen: Dictionary) -> String:
 
 
 func invalidate(path: String) -> void:
-	_cache.erase(_cache_key(path))
+	for key in _cache.keys():
+		if str(key).begins_with(path + "#rv"):
+			_cache.erase(key)
 	for i in range(_queue.size() - 1, -1, -1):
 		if str(_queue[i].get("path", "")) == path:
 			_queue.remove_at(i)
 
 
-func _queue_request(payload: Variant, path: String, bypass_disk: bool, live_resource: bool, content_tag := "") -> void:
+func _queue_request(payload: Variant, path: String, bypass_disk: bool, live_resource: bool, content_tag := "", render_size := 0) -> void:
 	_sync_size()
+	if render_size <= 0:
+		render_size = _size
 	if not live_resource:
-		var key := _cache_key(path, content_tag)
+		var key := _cache_key(path, content_tag, render_size)
 		if _cache.has(key):
 			rendered.emit(payload, _cache[key])
 			return
 	if not bypass_disk:
-		var disk := _disk_lookup(path, content_tag)
+		var disk := _disk_lookup(path, content_tag, render_size)
 		if disk != null:
-			_cache_store(path, disk, content_tag)
+			_cache_store(path, disk, content_tag, render_size)
 			rendered.emit(payload, disk)
 			return
 	for it in _queue:
-		if it["path"] == path:
+		if it["path"] == path and int(it.get("size", _size)) == render_size:
 			# Coalesce same-path requests: the render loads at execution time,
 			# so the older entry cannot contain a newer resource snapshot than
 			# the replacement. The newest payload wins.
 			it["payload"] = payload
 			it["live"] = it.get("live", false) or live_resource
 			return
-	_queue.append({"payload": payload, "path": path, "live": live_resource})
+	_queue.append({"payload": payload, "path": path, "live": live_resource, "size": render_size})
 	set_process(true)
 
 
@@ -284,9 +290,9 @@ func _process(_delta: float) -> void:
 		if ext in IMAGE_EXTS:
 			_handle_image(item)
 		else:
-			var img := _render_path(path)
+			var img := _render_path(path, int(item.get("size", 0)))
 			if img != null:
-				_finish(path, img, item["payload"], not bool(item.get("live", false)))
+				_finish(path, img, item["payload"], not bool(item.get("live", false)), int(item.get("size", 0)))
 			else:
 				failed.emit(item["payload"], path)
 	if _queue.is_empty():
@@ -301,7 +307,7 @@ func _handle_image(item: Dictionary) -> void:
 	if img == null:
 		failed.emit(item["payload"], path)
 		return
-	_finish(path, img, item["payload"])
+	_finish(path, img, item["payload"], true, int(item.get("size", 0)))
 
 
 ## Picks up a changed thumb_size setting: resizes the render viewport
@@ -377,7 +383,12 @@ static func _sniff(bytes: PackedByteArray) -> String:
 
 ## Staged renders: loads the file, stages a Node3D, renders one frame in
 ## the hidden viewport and returns the captured Image (or null).
-func _render_path(path: String) -> Image:
+func _render_path(path: String, render_size := 0) -> Image:
+	if render_size <= 0:
+		render_size = _size
+	var target := Vector2i(render_size * 2, render_size * 2)
+	if _viewport.size != target:
+		_viewport.size = target
 	if not FileAccess.file_exists(path):
 		return null
 	var res: Resource = null
@@ -509,22 +520,25 @@ func _post_process(img: Image) -> void:
 ## image is brought down to _size on its long side first — the rig
 ## renders at 2× (supersample) and decoded images can be huge — and
 ## never upscaled, matching the native previews.
-func _finish(path: String, img: Image, payload: Variant, persist := true) -> void:
+func _finish(path: String, img: Image, payload: Variant, persist := true, render_size := 0) -> void:
+	if render_size <= 0:
+		render_size = _size
 	var s := maxf(img.get_width(), img.get_height())
-	if s > _size:
-		img.resize(maxi(1, int(img.get_width() * _size / s)),
-			maxi(1, int(img.get_height() * _size / s)), Image.INTERPOLATE_LANCZOS)
+	if s > render_size:
+		img.resize(maxi(1, int(img.get_width() * render_size / s)),
+			maxi(1, int(img.get_height() * render_size / s)), Image.INTERPOLATE_LANCZOS)
 	_post_process(img)
 	if persist:
-		_disk_store(path, img)
-	_cache_store(path, ImageTexture.create_from_image(img))
-	rendered.emit(payload, _cache[_cache_key(path)])
+		_disk_store(path, img, render_size)
+	var tex := ImageTexture.create_from_image(img)
+	_cache_store(path, tex, "", render_size)
+	rendered.emit(payload, tex)
 
 
-func _cache_store(path: String, tex: Texture2D, content_tag := "") -> void:
+func _cache_store(path: String, tex: Texture2D, content_tag := "", render_size := 0) -> void:
 	if _cache.size() >= CACHE_MAX:
 		_cache.clear()
-	_cache[_cache_key(path, content_tag)] = tex
+	_cache[_cache_key(path, content_tag, render_size)] = tex
 
 
 ## MARK: persistent disk cache — mirrors the editor's resthumb scheme:
@@ -543,16 +557,18 @@ func _disk_root() -> String:
 	return root
 
 
-func _disk_paths(path: String) -> PackedStringArray:
+func _disk_paths(path: String, render_size := 0) -> PackedStringArray:
 	var root := _disk_root()
 	if root == "":
 		return PackedStringArray()
-	var base := root.path_join("%s-%d" % [path.md5_text(), _size])
+	if render_size <= 0:
+		render_size = _size
+	var base := root.path_join("%s-%d" % [path.md5_text(), render_size])
 	return PackedStringArray([base + ".png", base + ".json"])
 
 
-func _disk_lookup(path: String, content_tag := "") -> Texture2D:
-	var dp := _disk_paths(path)
+func _disk_lookup(path: String, content_tag := "", render_size := 0) -> Texture2D:
+	var dp := _disk_paths(path, render_size)
 	if dp.is_empty() or not FileAccess.file_exists(dp[0]) or not FileAccess.file_exists(dp[1]):
 		return null
 	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(dp[1]))
@@ -560,7 +576,7 @@ func _disk_lookup(path: String, content_tag := "") -> Texture2D:
 		return null
 	# Entries written before the supersample pass carry no "render" tag —
 	# regenerate them instead of serving soft 1:1 renders.
-	if int(meta.get("render", -1)) != _size * 2 			or int(meta.get("version", -1)) != RENDER_VERSION:
+	if int(meta.get("render", -1)) != (render_size if render_size > 0 else _size) * 2 			or int(meta.get("version", -1)) != RENDER_VERSION:
 		return null
 	# Path+mtime alone cannot represent a material: Inspector state can be
 	# newer than the file, and texture dependencies can change underneath an
@@ -572,15 +588,15 @@ func _disk_lookup(path: String, content_tag := "") -> Texture2D:
 		if str(meta.get("md5", "")) != FileAccess.get_md5(path):
 			return null
 		# Content identical, only mtime drifted — refresh the sidecar.
-		_disk_write_meta(dp[1], path)
+		_disk_write_meta(dp[1], path, render_size)
 	var img := Image.new()
 	if img.load(dp[0]) != OK:
 		return null
 	return ImageTexture.create_from_image(img)
 
 
-func _disk_store(path: String, img: Image) -> void:
-	var dp := _disk_paths(path)
+func _disk_store(path: String, img: Image, render_size := 0) -> void:
+	var dp := _disk_paths(path, render_size)
 	if dp.is_empty():
 		return
 	# Multiple renderer instances can answer the same material concurrently.
@@ -592,18 +608,18 @@ func _disk_store(path: String, img: Image) -> void:
 	if FileAccess.file_exists(dp[0]):
 		DirAccess.remove_absolute(dp[0])
 	if DirAccess.rename_absolute(tmp, dp[0]) == OK:
-		_disk_write_meta(dp[1], path)
+		_disk_write_meta(dp[1], path, render_size)
 	else:
 		DirAccess.remove_absolute(tmp)
 
 
-func _disk_write_meta(meta_path: String, src_path: String) -> void:
+func _disk_write_meta(meta_path: String, src_path: String, render_size := 0) -> void:
 	var f := FileAccess.open(meta_path, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify({
 			"mtime": FileAccess.get_modified_time(src_path),
 			"md5": FileAccess.get_md5(src_path),
-			"render": _size * 2,
+			"render": (render_size if render_size > 0 else _size) * 2,
 			"version": RENDER_VERSION,
 			"tag": _content_tag(src_path),
 		}))
