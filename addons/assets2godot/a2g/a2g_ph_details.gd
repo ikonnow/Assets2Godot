@@ -258,10 +258,10 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 	_description.visible = not _description.text.is_empty()
 	_description.fit_content = true
 	_description.custom_minimum_size.y = 0
+	_configure_media_entries()
 	_fill_params()
 	_fill_tags()
 	_fill_files(res_hint)
-	_configure_media_entries()
 
 	_textures.clear()
 	_shown_type = ""
@@ -671,9 +671,14 @@ func _fill_params() -> void:
 		key.text = row[0]
 		key.add_theme_color_override("font_color", dim)
 		_params.add_child(key)
-		var value := Label.new()
-		value.text = row[1]
-		_params.add_child(value)
+		if row[0] == "Maps":
+			var accent := get_theme_color("accent_color", "Editor")
+			_params.add_child(PreviewMedia.map_links(_media_entries, _media_entry_order,
+				accent, Callable(self, "_on_media_activated")))
+		else:
+			var value := Label.new()
+			value.text = row[1]
+			_params.add_child(value)
 
 
 func _rows() -> Array:
@@ -696,6 +701,10 @@ func _rows() -> Array:
 	var maxres: Array = asset.get("max_resolution", [])
 	if maxres.size() == 2:
 		rows.append(["Resolution", "%d × %d px" % [int(maxres[0]), int(maxres[1])]])
+	for state in _media_entry_order:
+		if str(state).begins_with("map:"):
+			rows.append(["Maps", ""])
+			break
 	if int(asset.get("evs_cap", 0)) > 0:
 		rows.append(["Dynamic range", "%d EVs" % int(asset.evs_cap)])
 	if int(asset.get("whitebalance", 0)) > 0:

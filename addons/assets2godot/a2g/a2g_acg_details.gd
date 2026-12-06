@@ -320,10 +320,10 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 			+ "they land in the index as a regular map set."
 	_description.fit_content = true
 	_description.custom_minimum_size.y = 0
+	_configure_media_entries()
 	_fill_params()
 	_fill_tags()
 	_fill_files(res_hint)
-	_configure_media_entries()
 
 	_textures.clear()
 	_shown_type = ""
@@ -732,6 +732,10 @@ func _fill_params() -> void:
 		_params.add_child(key)
 		if row[0] == "Colors":
 			_params.add_child(_swatches(asset.get("colors", [])))
+		elif row[0] == "Maps":
+			var accent := get_theme_color("accent_color", "Editor")
+			_params.add_child(PreviewMedia.map_links(_media_entries, _media_entry_order,
+				accent, Callable(self, "_on_media_activated")))
 		else:
 			var value := Label.new()
 			value.text = row[1]
