@@ -433,6 +433,15 @@ static func map_preview_cdn_url(original_url: String, slug: String, version := "
 	return _versioned(u, version)
 
 
+## Small rail thumbnails use the same CDN resizing interface as the website;
+## the full CDN map preview remains the activation URL.
+static func map_preview_thumb_url(original_url: String, slug: String, version := "") -> String:
+	var u := map_preview_cdn_url(original_url, slug, version)
+	if not u.contains("cdn.polyhaven.com/asset_img/map_previews/"):
+		return u
+	return u + ("&" if "?" in u else "?") + "height=128&width=128"
+
+
 ## Pick a leaf {url,size,md5} out of a /files map node. low=true prefers the
 ## smallest usable raster preview; low=false prefers 2k and then upward for
 ## the zoomable details frame. jpg/jpeg beat png, exr/hdr stay fallbacks.
@@ -517,7 +526,7 @@ static func texture_media_entries(files: Variant, version := "") -> Array:
 		out.append({"id": "map_" + key, "key": key,
 			"label": PreviewMedia.map_label(key),
 			"url": map_preview_cdn_url(url, slug_hint, version),
-			"thumb_url": map_preview_cdn_url(url, slug_hint, version),
+			"thumb_url": map_preview_thumb_url(url, slug_hint, version),
 			"full_url": str(large.get("url", url)), "kind": "map"})
 	var packed_targets := {
 		"arm": ["ao", "roughness", "metal"],
@@ -537,7 +546,7 @@ static func texture_media_entries(files: Variant, version := "") -> Array:
 			out.append({"id": "map_" + key, "key": key,
 				"label": PreviewMedia.map_label(key) + " (packed)",
 				"url": map_preview_cdn_url(url, slug_hint, version),
-				"thumb_url": map_preview_cdn_url(url, slug_hint, version),
+				"thumb_url": map_preview_thumb_url(url, slug_hint, version),
 				"full_url": str(large.get("url", url)), "kind": "map", "channel": key})
 			direct[key] = packed[pkey]
 	return PreviewMedia.sort_map_entries(out)
