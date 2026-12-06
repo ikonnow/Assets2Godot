@@ -105,10 +105,6 @@ func _ready() -> void:
 	_strip = HBoxContainer.new()
 	_strip.alignment = BoxContainer.ALIGNMENT_CENTER
 	left.add_child(_strip)
-	_media_rail = MediaRail.new()
-	_media_rail.visible = false
-	_media_rail.media_activated.connect(_on_media_activated)
-	left.add_child(_media_rail)
 	_description = RichTextLabel.new()
 	_description.fit_content = true
 	_description.bbcode_enabled = true
@@ -141,6 +137,14 @@ func _ready() -> void:
 	_params.add_theme_constant_override("h_separation", int(16 * edscale))
 	_params.add_theme_constant_override("v_separation", 0)
 	_right.add_child(_params)
+	# Provider media belongs with the asset metadata on the right: compact,
+	# individually clickable rows below the params/Maps information. The left
+	# side keeps only the original thumbnail/primary gallery strip.
+	_media_rail = MediaRail.new()
+	_media_rail.visible = false
+	_media_rail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_media_rail.media_activated.connect(_on_media_activated)
+	_right.add_child(_media_rail)
 	# The family switcher sits between heading and params: same dots as
 	# the cards, same shared pick — a variation chosen here is the one
 	# the next drag carries. Self-hides until the family has 2+ members.
