@@ -14,6 +14,7 @@ extends PopupPanel
 ## "Loading…" until then.
 
 const MatInst = preload("res://addons/assets2godot/a2g/a2g_material_instances.gd")
+const FileReveal = preload("res://addons/assets2godot/ui/file_reveal.gd")
 const MatPrev = preload("res://addons/assets2godot/a2g/a2g_material_previews.gd")
 
 var _title: Label
@@ -239,6 +240,24 @@ func _rebuild_actions() -> void:
 			_actions.add_child(_icon_btn("Duplicate",
 				"New material instance — a variation .tres next to the material, ready to edit in the inspector",
 				func(): _create_instance(dir), "Inst."))
+		# Provider-specific material generation (substance bitmap exports)
+		# — the provider answers applicability through the state callable,
+		# the tile only renders what it is told: nothing when the answer
+		# is empty, open when a material exists, generate when it can be.
+		var gen_state_cb: Variant = _entry.get("remote_gen_material_state")
+		var gen_cb: Variant = _entry.get("remote_gen_material")
+		if gen_state_cb is Callable and gen_cb is Callable:
+			var gst: Variant = gen_state_cb.call()
+			if gst is Dictionary and not gst.is_empty():
+				if gst.has("existing"):
+					_actions.add_child(_icon_btn("StandardMaterial3D",
+						"Select the generated material in the FileSystem dock",
+						func(): hide(); FileReveal.reveal(str(gst.get("existing")),
+							str(gst.get("provider", ""))), "Mat."))
+				elif bool(gst.get("generate", false)):
+					_actions.add_child(_icon_btn("StandardMaterial3D",
+						"Generate material — wires the exported substance bitmaps into a .tres next to them",
+						func(): _generate_and_reveal(gen_cb, str(gst.get("provider", ""))), "Gen."))
 		var delete_cb: Variant = _entry.get("remote_delete")
 		if delete_cb is Callable:
 			_actions.add_child(_icon_btn("Remove",
@@ -275,6 +294,18 @@ func _create_instance(dir: String) -> void:
 				fsd.navigate_to_path(new_path), CONNECT_ONE_SHOT)
 	if efs != null:
 		efs.scan()
+
+
+## Runs the provider's generation callable, then reveals the written
+## material like a freshly created instance. An empty answer means the
+## export is not there (yet) — the note says so instead of failing silent.
+func _generate_and_reveal(gen_cb: Callable, provider := "") -> void:
+	var path := str(gen_cb.call())
+	if path == "":
+		_set_note("No material written — export the bitmaps in Substance Player first.")
+		return
+	hide()
+	FileReveal.reveal(path, provider)
 
 
 ## MARK: variation carousel

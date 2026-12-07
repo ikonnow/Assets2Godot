@@ -20,6 +20,7 @@ const AcgApi = preload("res://addons/assets2godot/a2g/ambientcg_api.gd")
 const Conversions = preload("res://addons/assets2godot/conversions.gd")
 const AcgMenuButton = preload("res://addons/assets2godot/a2g/a2g_acg_menu_button.gd")
 const AcgDetails = preload("res://addons/assets2godot/a2g/a2g_acg_details.gd")
+const MatInst = preload("res://addons/assets2godot/a2g/a2g_material_instances.gd")
 
 ## This provider's key in the plugin's PROVIDERS registry — tab switch,
 ## Sources row and downloads surface all share it.
@@ -602,7 +603,9 @@ func _make_card(a: Dictionary, is_downloaded := false) -> Control:
 			"remote_details": Callable(self, "_show_details").bind(slug),
 			"remote_progress": Callable(self, "_remote_progress").bind(slug),
 			"remote_dimensions": null,
-			"remote_kind": str(a.get("type", ""))}, "", AcgApi.AUTHOR)
+			"remote_kind": str(a.get("type", "")),
+			"remote_gen_material_state": Callable(self, "_gen_material_state").bind(slug, str(a.get("type", ""))),
+			"remote_gen_material": Callable(self, "_gen_material").bind(slug)}, "", AcgApi.AUTHOR)
 	card.connect("selected", func(_asset): _show_details(slug))
 	card.call("set_downloaded", is_downloaded)
 	return card
@@ -1205,6 +1208,28 @@ func _target_dir() -> String:
 ## disk check, so it survives an editor restart like the popup's does.
 func _downloaded_dir(slug: String) -> String:
 	return str(_dl_state_for(slug).get("dir", ""))
+
+
+## Substance material generation for the quick tile's actions row:
+## {} when the card is no downloaded substance, {"existing": path} once
+## the material is there, {"generate": true} when the exported bitmaps
+## wait for it. The tile renders exactly what this answers.
+func _gen_material_state(slug: String, type := "") -> Dictionary:
+	if type != "substance":
+		return {}
+	var dir := _downloaded_dir(slug)
+	if dir == "":
+		return {}
+	var existing := MatInst.material_file_in(dir)
+	if existing != "":
+		return {"existing": existing, "provider": "ambientcg"}
+	if AcgApi.find_exported_maps(dir).is_empty():
+		return {}
+	return {"generate": true, "provider": "ambientcg"}
+
+
+func _gen_material(slug: String) -> String:
+	return AcgApi.generate_substance_material(_downloaded_dir(slug))
 
 
 func _in_local_root(path: String) -> bool:
