@@ -318,14 +318,12 @@ func _on_search_text_submitted(_text: String) -> void:
 
 
 func _on_tag_selected(tag: String) -> void:
-	details.hide()
 	search_edit.text = tag
 	_on_search_text_submitted(tag)
 
 
 ## Searches Blendkit for the author's assets, also from the project assets.
 func _on_author_selected(author_id: String, author_name: String) -> void:
-	details.hide()
 	project_toggle.button_pressed = false
 	search_edit.text = ""
 	search.search_author(author_id, author_name)

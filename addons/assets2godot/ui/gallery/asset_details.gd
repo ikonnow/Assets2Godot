@@ -33,7 +33,7 @@ const CANCEL_GUARD_MS := 500
 const DESCRIPTION_MAX_HEIGHT := 200
 
 @onready var preview_frame: PanelContainer = %PreviewFrame
-@onready var preview: TextureRect = %Preview
+@onready var preview: Control = %Preview
 @onready var preview_strip: HBoxContainer = %PreviewStrip
 @onready var right_pane: VBoxContainer = %Right
 @onready var title_label: Label = %Title
@@ -63,12 +63,28 @@ var _preview_type := ""
 var _shown_frame := -1
 ## When the action turned into Cancel, or -1.
 var _cancel_since := -1
+var _selected_tag_index := -1
+var _selected_tag_indices: Array = []
+var _selected_author := ""
+var _author_links: Control = null
 ## When the downloaded files stop waiting for the FileSystem dock: path -> msec.
 var _index_deadlines: Dictionary = {}
 
 
 func _ready() -> void:
-	preview.custom_minimum_size = Vector2.ONE * 400 * EditorInterface.get_editor_scale()
+	var edscale_layout := EditorInterface.get_editor_scale()
+	preview.custom_minimum_size = Vector2.ONE * 400 * edscale_layout
+	# Responsive details: the preview pane consumes extra window space while
+	# metadata keeps its stable reading width. The strip gets deliberate air.
+	var left := preview_frame.get_parent() as Control
+	if left != null:
+		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		left.add_theme_constant_override("separation", int(8 * edscale_layout))
+	preview_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# the properties as wide as the preview, with the description under it
 	right_pane.custom_minimum_size.x = preview.custom_minimum_size.x
 	var title_size := get_theme_font_size("font_size", "Label") * 2
@@ -111,7 +127,19 @@ func _ready() -> void:
 	tags_text.add_theme_stylebox_override("focus", tags_box)
 	# the key's color is overridden, the dialog has the plain label one
 	tags_text.add_theme_color_override("default_color", get_theme_color("font_color", "Label"))
-	tags_text.meta_clicked.connect(func(meta): tag_selected.emit(_tags()[int(meta)]))
+	tags_text.meta_clicked.connect(func(meta):
+		var tag_index := int(meta)
+		var additive := Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL)
+		if additive:
+			if not tag_index in _selected_tag_indices:
+				_selected_tag_indices.append(tag_index)
+		else:
+			_selected_tag_indices = [tag_index]
+		_selected_tag_index = tag_index
+		_selected_author = ""
+		PreviewMedia.mark_author_links(_author_links, "")
+		_fill_tags(_selected_tag_index)
+		tag_selected.emit(_selected_tags_query()))
 	# a tooltip per tag, [hint] would underline them
 	tags_text.meta_hover_started.connect(func(meta):
 		tags_text.tooltip_text = "Search for \"%s\"" % _tags()[int(meta)]
@@ -135,6 +163,9 @@ func _ready() -> void:
 ## folder it's downloaded to, see _refresh_download().
 func show_asset(new_asset: Dictionary, thumbnails: Dictionary, new_folder: String = "") -> void:
 	asset = new_asset
+	_selected_tag_index = -1
+	_selected_tag_indices.clear()
+	_selected_author = ""
 	folder = new_folder if new_folder else ProjectAssets.asset_folder(gallery.plugin.absolute_download_path, asset)
 	local_files = ProjectAssets.downloaded_files(folder, str(asset.get("id", "")))
 	title = str(asset.get("displayName", asset.get("name", "Asset")))
@@ -263,6 +294,8 @@ func _rebuild_strip() -> void:
 		button.icon = _textures[type]
 		button.tooltip_text = PREVIEW_LABELS[type]
 		button.toggle_mode = true
+		var accent := get_theme_color("accent_color", "Editor") if has_theme_color("accent_color", "Editor") else Color(0.35, 0.6, 1.0)
+		PreviewMedia.apply_outline_selection(button, accent, get_theme_color("font_color", "Label"))
 		button.button_pressed = type == _preview_type
 		button.pressed.connect(_set_preview.bind(type))
 		preview_strip.add_child(button)
@@ -319,13 +352,18 @@ func _fill_params() -> void:
 		author_key.text = "Author"
 		author_key.add_theme_color_override("font_color", dim)
 		params_grid.add_child(author_key)
-		var author_label := Label.new()
-		author_label.text = author
 		var author_id := str(asset.get("author", {}).get("id", ""))
 		if author_id:
-			_make_link(author_label, "Search for assets by %s" % author,
-				func(): author_selected.emit(author_id, author))
-		params_grid.add_child(author_label)
+			var accent := get_theme_color("accent_color", "Editor")
+			_author_links = PreviewMedia.author_links([author], accent,
+				Callable(self, "_on_author_link").bind(author_id),
+				get_theme_color("font_color", "Label"), get_theme_font("font", "Label"),
+				get_theme_font_size("font_size", "Label"))
+			params_grid.add_child(_author_links)
+		else:
+			var author_label := Label.new()
+			author_label.text = author
+			params_grid.add_child(author_label)
 	for row in rows:
 		var key_label := Label.new()
 		key_label.text = row[0]
@@ -351,6 +389,16 @@ func _fill_params() -> void:
 		params_grid.add_child(value_box)
 
 
+
+func _selected_tags_query() -> String:
+	var tags: Array = _tags()
+	var parts := PackedStringArray()
+	for idx in _selected_tag_indices:
+		if idx >= 0 and idx < tags.size():
+			parts.append(str(tags[idx]))
+	return " ".join(parts)
+
+
 ## The tags as links separated by commas, the one at [param hovered]
 ## highlighted.
 func _fill_tags(hovered := -1) -> void:
@@ -361,7 +409,12 @@ func _fill_tags(hovered := -1) -> void:
 	for i in tags.size():
 		var tag := str(tags[i]).replace("[", "[lb]")
 		var link := "[url=%d]%s[/url]" % [i, tag]
-		links.append("[color=#%s]%s[/color]" % [hover, link] if i == hovered else link)
+		if i in _selected_tag_indices:
+			links.append("[color=#%s][u]%s[/u][/color]" % [hover, link])
+		elif i == hovered:
+			links.append("[color=#%s]%s[/color]" % [hover, link])
+		else:
+			links.append(link)
 	tags_text.text = ", ".join(links)
 
 
@@ -370,17 +423,19 @@ func _tags() -> Array:
 	return tags if tags is Array else []
 
 
+func _on_author_link(author: String, author_id: String) -> void:
+	_selected_author = author
+	_selected_tag_index = -1
+	_selected_tag_indices.clear()
+	_fill_tags()
+	PreviewMedia.mark_author_links(_author_links, author)
+	author_selected.emit(author_id, author)
+
+
 ## Make [param label] clickable, highlighted on hover, calling [param on_click].
 func _make_link(label: Label, tooltip: String, on_click: Callable) -> void:
-	var hover := get_theme_color("accent_color", "Editor")
-	label.tooltip_text = tooltip
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	label.mouse_entered.connect(func(): label.add_theme_color_override("font_color", hover))
-	label.mouse_exited.connect(func(): label.remove_theme_color_override("font_color"))
-	label.gui_input.connect(func(event: InputEvent):
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.is_released():
-			on_click.call())
+	PreviewMedia.apply_text_link(label, get_theme_color("accent_color", "Editor"),
+		get_theme_color("font_color", "Label"), tooltip, on_click)
 
 
 ## List the files to download and the downloaded ones, marked. Keeps the

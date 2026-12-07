@@ -35,6 +35,7 @@ var state_getter := Callable()
 var _preview: ZoomView
 var _frame: PanelContainer
 var _strip: HBoxContainer
+var _strip_scroll: ScrollContainer
 var _media_entries := {}
 var _media_entry_order := []
 var _textures := {}
@@ -59,9 +60,12 @@ var _preview_listener := Callable()
 var _panes: HBoxContainer
 var _right: VBoxContainer
 var _params: GridContainer
+var _maps_links: Control = null
 var _tags_row: HBoxContainer
 var _tags_key: Label
 var _tags: RichTextLabel
+var _selected_tag_index := -1
+var _selected_tag_indices: Array = []
 var _note: Label
 var _hint: PanelContainer
 var _hint_text: RichTextLabel
@@ -93,9 +97,14 @@ func _ready() -> void:
 	# Left: framed preview, a strip for the frames we
 	# have (big render + the card thumb), the description under it.
 	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", int(8 * edscale))
 	_panes.add_child(left)
 	_frame = PanelContainer.new()
 	_frame.clip_contents = true
+	_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# No panel override: asset_details' PreviewFrame is a plain
 	# PanelContainer — the theme's own dark panel shows through the
 	# render's transparent margins, never a white box.
@@ -104,10 +113,27 @@ func _ready() -> void:
 	# STRETCH_KEEP_ASPECT_CENTERED, plus wheel-zoom/drag-pan in place.
 	_preview = ZoomView.new()
 	_preview.custom_minimum_size = Vector2.ONE * 400 * edscale
+	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_frame.add_child(_preview)
+	# The strip scrolls horizontally instead of widening the dialog:
+	# one thumbnail per map type would otherwise stretch the popup far
+	# past the preview baseline.
+	_strip_scroll = ScrollContainer.new()
+	_strip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_strip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_strip_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Reserve the strip height up front — thumbs land after open;
+	# without it the dialog grows mid-view.
+	_strip_scroll.custom_minimum_size.y = 64 * edscale
+	_strip_scroll.follow_focus = true
+	_strip_scroll.gui_input.connect(_on_strip_scroll_input)
+	left.add_child(_strip_scroll)
 	_strip = HBoxContainer.new()
 	_strip.alignment = BoxContainer.ALIGNMENT_CENTER
-	left.add_child(_strip)
+	_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_strip.custom_minimum_size.y = 64 * edscale
+	_strip_scroll.add_child(_strip)
 	_description = RichTextLabel.new()
 	_description.fit_content = true
 	_description.bbcode_enabled = true
@@ -184,7 +210,18 @@ func _ready() -> void:
 	_tags.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	_tags.add_theme_color_override("default_color", get_theme_color("font_color", "Label"))
 	_tags.meta_clicked.connect(func(meta):
-		tag_selected.emit(str(asset.get("tags", [])[int(meta)])))
+		var tag_index := int(meta)
+		var additive := Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL)
+		if additive:
+			if not tag_index in _selected_tag_indices:
+				_selected_tag_indices.append(tag_index)
+		else:
+			_selected_tag_indices = [tag_index]
+		_selected_tag_index = tag_index
+		_fill_tags(_selected_tag_index)
+		tag_selected.emit(_selected_tags_query()))
+	_tags.meta_hover_started.connect(func(meta): _fill_tags(int(meta)))
+	_tags.meta_hover_ended.connect(func(_meta): _fill_tags())
 	_tags_row.add_child(_tags)
 	# The type sits right above the title, eating the room the title font
 	# keeps above its capitals — asset_details' own separation math.
@@ -323,6 +360,8 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 	_description.custom_minimum_size.y = 0
 	_configure_media_entries()
 	_fill_params()
+	_selected_tag_index = -1
+	_selected_tag_indices.clear()
 	_fill_tags()
 	_fill_files(res_hint)
 
@@ -342,6 +381,7 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 	if thumb != null:
 		_textures["thumb"] = thumb
 		_set_frame("thumb")
+	_strip_scroll.scroll_horizontal = 0
 	_rebuild_strip()
 	_prefetch_media_thumbs()
 	_fetch_preview(str(asset.get("preview_url", "")))
@@ -370,8 +410,22 @@ func _set_text_widths() -> void:
 	var content_width := pane * 2 + _panes.get_theme_constant("separation")
 	for box: Control in [_panes.get_parent(), _panes]:
 		box.size.x = content_width
-	for box: Control in [_description.get_parent(), _right, _heading, _tags_row]:
+	for box: Control in [_description.get_parent(), _right, _heading, _params, _tags_row]:
 		box.size.x = pane
+	# Param values wrap inside whatever width the keys leave them: long
+	# single-line metadata must not widen the right pane past the
+	# preview baseline.
+	var max_key_w := 0.0
+	var param_kids := _params.get_children()
+	for i in param_kids.size():
+		if i % 2 == 0:
+			max_key_w = maxf(max_key_w, param_kids[i].get_combined_minimum_size().x)
+	var value_width := maxf(120.0, pane - max_key_w - _params.get_theme_constant("h_separation"))
+	for i in param_kids.size():
+		if i % 2 == 1:
+			var c: Control = param_kids[i]
+			if (c is Label and c.autowrap_mode != TextServer.AUTOWRAP_OFF) or c is HFlowContainer:
+				_set_text_width(c, value_width)
 	_set_text_width(_title_label, pane)
 	_set_text_width(_description, pane)
 	_set_text_width(_tags, pane - _tags_key.get_combined_minimum_size().x \
@@ -440,10 +494,20 @@ func _fetch_preview(url: String) -> void:
 ## be overwritten by stale catalog art.
 func _primary_loaded(texture: Texture2D) -> void:
 	_textures["primary"] = texture
+	# ambientCG's primary is the same shaderball at higher resolution: replace
+	# the small catalog duplicate and continue the current shaderball frame there.
 	_textures.erase("thumb")
 	if preview_state == PreviewMedia.STATE_PROVIDER_FALLBACK:
 		_set_frame("primary")
 	_rebuild_strip()
+
+
+## Keep gallery tiles and textual map links on the same explicit state.
+## Only real map states select a link; variation, views and fallbacks clear it.
+func _sync_media_selection() -> void:
+	for b in _strip.get_children():
+		b.set_pressed_no_signal(b.get_meta("type") == _shown_type)
+	PreviewMedia.mark_map_links(_maps_links, preview_state)
 
 
 func _set_frame(type: String) -> void:
@@ -451,8 +515,7 @@ func _set_frame(type: String) -> void:
 	preview_state = PreviewMedia.STATE_PROVIDER_FALLBACK
 	_preview.texture = _textures.get(type)
 	_update_zoom_policy()
-	for b in _strip.get_children():
-		b.set_pressed_no_signal(b.get_meta("type") == type)
+	_sync_media_selection()
 
 
 func _rebuild_strip() -> void:
@@ -461,7 +524,7 @@ func _rebuild_strip() -> void:
 		c.queue_free()
 	var edscale := EditorInterface.get_editor_scale()
 	var accent := get_theme_color("accent_color", "Editor") if has_theme_color("accent_color", "Editor") else Color(0.35, 0.6, 1.0)
-	for type in ["primary", "thumb"]:
+	for type in ["thumb", "primary"]:
 		if not _textures.has(type):
 			continue
 		var b := Button.new()
@@ -470,7 +533,7 @@ func _rebuild_strip() -> void:
 		b.expand_icon = true
 		b.icon = _textures[type]
 		b.toggle_mode = true
-		PreviewMedia.apply_outline_selection(b, accent)
+		PreviewMedia.apply_outline_selection(b, accent, get_theme_color("font_color", "Label"))
 		b.button_pressed = type == _shown_type
 		b.tooltip_text = "Render" if type == "primary" else "Thumbnail"
 		b.pressed.connect(_set_frame.bind(type))
@@ -493,7 +556,7 @@ func _rebuild_strip() -> void:
 		if icon != null:
 			b.icon = icon
 			b.text = ""
-		PreviewMedia.apply_outline_selection(b, accent)
+		PreviewMedia.apply_outline_selection(b, accent, get_theme_color("font_color", "Label"))
 		b.button_pressed = state == _shown_type
 		b.pressed.connect(_on_media_activated.bind(state))
 		_strip.add_child(b)
@@ -577,8 +640,7 @@ func _on_media_activated(state: String) -> void:
 	var token := _media_token
 	preview_state = state
 	_shown_type = state
-	for sb in _strip.get_children():
-		sb.set_pressed_no_signal(sb.get_meta("type") == state)
+	_sync_media_selection()
 	if _media_textures.has(state):
 		_preview.texture = _media_textures[state]
 		_update_zoom_policy()
@@ -717,6 +779,22 @@ func _media_failed(state: String) -> void:
 		elif _textures.has("thumb"):
 			_set_frame("thumb")
 
+## Vertical wheel over the strip pans it horizontally — the row is
+## one thumbnail high, so vertical scrolling means nothing there.
+func _on_strip_scroll_input(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed:
+		return
+	if not _strip_scroll.get_h_scroll_bar().visible:
+		return
+	var step := int(48 * EditorInterface.get_editor_scale())
+	if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+		_strip_scroll.scroll_horizontal -= step
+		_strip_scroll.accept_event()
+	elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		_strip_scroll.scroll_horizontal += step
+		_strip_scroll.accept_event()
+
+
 ## Parameter rows like the site's asset page — only what exists shows.
 ## Children are removed before freeing: a queued child still counts in
 ## the container's min size until it dies, ghosting the rows of the last
@@ -729,17 +807,23 @@ func _fill_params() -> void:
 	for row in _rows():
 		var key := Label.new()
 		key.text = row[0]
+		key.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		key.add_theme_color_override("font_color", dim)
 		_params.add_child(key)
 		if row[0] == "Colors":
 			_params.add_child(_swatches(asset.get("colors", [])))
 		elif row[0] == "Maps":
 			var accent := get_theme_color("accent_color", "Editor")
-			_params.add_child(PreviewMedia.map_links(_media_entries, _media_entry_order,
-				accent, Callable(self, "_on_media_activated")))
+			var normal := get_theme_color("font_color", "Label")
+			_maps_links = PreviewMedia.map_links(_media_entries, _media_entry_order,
+				accent, Callable(self, "_on_media_activated"), normal,
+					get_theme_font("font", "Label"), get_theme_font_size("font_size", "Label"))
+			_params.add_child(_maps_links)
 		else:
 			var value := Label.new()
 			value.text = row[1]
+			value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			value.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_params.add_child(value)
 
 
@@ -783,12 +867,29 @@ func _swatches(colors: Array) -> Control:
 	return h
 
 
-func _fill_tags() -> void:
+func _selected_tags_query() -> String:
+	var tags: Array = asset.get("tags", [])
+	var parts := PackedStringArray()
+	for idx in _selected_tag_indices:
+		if idx >= 0 and idx < tags.size():
+			parts.append(str(tags[idx]))
+	return " ".join(parts)
+
+
+func _fill_tags(hovered := -1) -> void:
 	var tags: Array = asset.get("tags", [])
 	_tags_row.visible = not tags.is_empty()
+	var hover := get_theme_color("accent_color", "Editor").to_html()
 	var links := PackedStringArray()
 	for i in tags.size():
-		links.append("[url=%d]%s[/url]" % [i, str(tags[i]).replace("[", "[lb]")])
+		var tag := str(tags[i]).replace("[", "[lb]")
+		var link := "[url=%d]%s[/url]" % [i, tag]
+		if i in _selected_tag_indices:
+			links.append("[color=#%s][u]%s[/u][/color]" % [hover, link])
+		elif i == hovered:
+			links.append("[color=#%s]%s[/color]" % [hover, link])
+		else:
+			links.append(link)
 	_tags.text = ", ".join(links)
 
 
@@ -843,15 +944,8 @@ func _on_action() -> void:
 
 
 func _make_link(label: Label, tooltip: String, on_click: Callable) -> void:
-	var hover := get_theme_color("accent_color", "Editor")
-	label.tooltip_text = tooltip
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	label.mouse_entered.connect(func(): label.add_theme_color_override("font_color", hover))
-	label.mouse_exited.connect(func(): label.remove_theme_color_override("font_color"))
-	label.gui_input.connect(func(event: InputEvent):
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.is_released():
-			on_click.call())
+	PreviewMedia.apply_text_link(label, get_theme_color("accent_color", "Editor"),
+		get_theme_color("font_color", "Label"), tooltip, on_click)
 
 
 func _close_if_outside() -> void:
@@ -960,8 +1054,7 @@ func _render_active_variation(force_refresh := false) -> void:
 		return
 	preview_state = PreviewMedia.STATE_VARIATION
 	_shown_type = "variation"
-	for sb in _strip.get_children():
-		sb.set_pressed_no_signal(false)
+	_sync_media_selection()
 	_thumbs.request_material(active, active, force_refresh, DETAILS_VARIATION_RENDER_SIZE)
 
 
@@ -979,7 +1072,6 @@ func _on_variation_rendered(payload: Variant, texture: Texture2D) -> void:
 	_shown_type = "variation"
 	preview_state = PreviewMedia.STATE_VARIATION
 	_preview.texture = texture
-	for sb in _strip.get_children():
-		sb.set_pressed_no_signal(false)
+	_sync_media_selection()
 	_update_zoom_policy()
 	_rebuild_strip()

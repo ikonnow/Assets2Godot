@@ -120,7 +120,7 @@ static func zoom_enabled_for_state(state: String, texture_size := 0) -> bool:
 	if kind in ["map", "view", STATE_VARIATION]:
 		return true
 	if kind == STATE_PROVIDER_FALLBACK:
-		return texture_size >= 768
+		return true
 	return false
 
 
@@ -139,10 +139,12 @@ static func selection_outline_style(accent: Color, width := 2, radius := 4) -> S
 	return style
 
 
-static func apply_outline_selection(button: Button, accent: Color) -> void:
+static func apply_outline_selection(button: Button, accent: Color,
+		neutral_color := Color(1, 1, 1)) -> void:
 	# Gallery slots are image tiles, not rectangular editor buttons. Normal
 	# states stay transparent; hover/focus/selection communicate only through
-	# the same kind of subtle outline the asset cards use.
+	# the same kind of subtle outline the asset cards use. Godot's editor
+	# button theme otherwise tints icons and text in pressed states.
 	var empty := StyleBoxEmpty.new()
 	button.add_theme_stylebox_override("normal", empty)
 	button.add_theme_stylebox_override("disabled", empty)
@@ -152,29 +154,155 @@ static func apply_outline_selection(button: Button, accent: Color) -> void:
 	var style := selection_outline_style(accent)
 	button.add_theme_stylebox_override("pressed", style)
 	button.add_theme_stylebox_override("hover_pressed", style)
+	for color_name in [
+		"icon_normal_color", "icon_pressed_color", "icon_hover_color",
+		"icon_hover_pressed_color", "icon_focus_color", "icon_disabled_color",
+	]:
+		button.add_theme_color_override(color_name, Color(1, 1, 1))
+	for font_name in [
+		"font_color", "font_pressed_color", "font_hover_color",
+		"font_hover_pressed_color", "font_focus_color", "font_disabled_color",
+	]:
+		button.add_theme_color_override(font_name, neutral_color)
 
 
-## Link-enabled canonical Maps value for the metadata grid. Links use the
-## editor accent and explicit underline, consistent with the popup's other
-## textual metadata links while making their clickability unambiguous.
-static func map_links(entries: Dictionary, order: Array, accent: Color, on_activate: Callable) -> RichTextLabel:
-	var links := RichTextLabel.new()
-	links.bbcode_enabled = true
-	links.fit_content = true
-	links.scroll_active = false
-	links.meta_underlined = false
-	links.mouse_filter = Control.MOUSE_FILTER_STOP
-	links.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	links.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-	links.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	var parts := PackedStringArray()
-	var color := accent.to_html(false)
+## Canonical Maps as textual metadata links. Unselected entries keep normal
+## text color, hover uses the editor accent like the popup's other metadata
+## links, and only the selected entry keeps the accent + underline. They are
+## Buttons semantically (focus/keyboard input) but every visible button chrome
+## is removed.
+static func map_links(entries: Dictionary, order: Array, accent: Color, on_activate: Callable,
+		normal_color := Color(1, 1, 1), label_font: Font = null,
+		label_font_size := 0) -> HFlowContainer:
+	var box := HFlowContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	box.add_theme_constant_override("h_separation", 4)
+	box.add_theme_constant_override("v_separation", 2)
+	var states := []
 	for state in order:
-		if not str(state).begins_with("map:") or not entries.has(state):
-			continue
+		if str(state).begins_with("map:") and entries.has(state):
+			states.append(state)
+	for i in states.size():
+		var state: String = states[i]
 		var label := str(entries[state].get("label", map_label(str(state).trim_prefix("map:"))))
-		label = label.replace("[", "[lb]")
-		parts.append("[url=%s][color=#%s][u]%s[/u][/color][/url]" % [state, color, label])
-	links.text = ", ".join(parts)
-	links.meta_clicked.connect(func(meta): on_activate.call(str(meta)))
-	return links
+		var b := Button.new()
+		b.toggle_mode = true
+		# Punctuation belongs to the preceding word. Keeping it in the same
+		# flow item prevents orphaned commas and the huge gaps visible when
+		# the row wraps.
+		b.text = label + ("," if i < states.size() - 1 else "")
+		b.tooltip_text = "Show %s map" % label
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		b.set_meta("state", state)
+		var empty := StyleBoxEmpty.new()
+		b.add_theme_stylebox_override("normal", empty)
+		b.add_theme_stylebox_override("disabled", empty)
+		b.add_theme_stylebox_override("hover", empty)
+		b.add_theme_stylebox_override("focus", empty)
+		var selected := StyleBoxFlat.new()
+		selected.bg_color = Color(0, 0, 0, 0)
+		selected.border_color = accent
+		selected.border_width_bottom = 2
+		selected.content_margin_bottom = 1.0
+		b.add_theme_stylebox_override("pressed", selected)
+		b.add_theme_stylebox_override("hover_pressed", selected)
+		if label_font != null:
+			b.add_theme_font_override("font", label_font)
+		if label_font_size > 0:
+			b.add_theme_font_size_override("font_size", label_font_size)
+		b.add_theme_color_override("font_color", normal_color)
+		b.add_theme_color_override("font_disabled_color", normal_color)
+		for font_state in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			b.add_theme_color_override(font_state, accent)
+		b.pressed.connect(func(): on_activate.call(state))
+		box.add_child(b)
+	return box
+
+
+## Keep the textual links synchronized with the explicit preview state. Only
+## map states select a link; fallback, views and variation clear all of them.
+static func mark_map_links(box: Control, selected_state: String) -> void:
+	if box == null:
+		return
+	for c in box.get_children():
+		if c is Button and c.has_meta("state"):
+			c.set_pressed_no_signal(str(c.get_meta("state")) == selected_state)
+
+
+## Metadata text-link behavior shared by author links: hover is accent only;
+## clicking leaves accent + underline as the persistent selected state. The
+## selected flag lives on the label because GDScript lambdas must not depend
+## on mutable captured locals.
+static func apply_text_link(label: Label, accent: Color, normal_color: Color,
+		tooltip: String, on_click: Callable) -> void:
+	label.tooltip_text = tooltip
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	label.set_meta("selected", false)
+	label.mouse_entered.connect(func(): label.add_theme_color_override("font_color", accent))
+	label.mouse_exited.connect(func():
+		if not bool(label.get_meta("selected", false)):
+			label.remove_theme_color_override("font_color"))
+	label.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.is_released():
+			label.set_meta("selected", true)
+			label.add_theme_color_override("font_color", accent)
+			var underline := StyleBoxFlat.new()
+			underline.bg_color = Color(0, 0, 0, 0)
+			underline.border_color = accent
+			underline.border_width_bottom = 2
+			underline.content_margin_bottom = 1.0
+			label.add_theme_stylebox_override("normal", underline)
+			on_click.call())
+
+
+## Individual wrapping author links. Unlike one long Label, each underline is
+## exactly as wide as its own text and long author lists wrap instead of
+## widening the details dialog.
+static func author_links(authors: Array, accent: Color, on_activate: Callable,
+		normal_color := Color(1, 1, 1), label_font: Font = null,
+		label_font_size := 0) -> HFlowContainer:
+	var box := HFlowContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	box.add_theme_constant_override("h_separation", 4)
+	box.add_theme_constant_override("v_separation", 2)
+	for i in authors.size():
+		var author := str(authors[i])
+		var b := Button.new()
+		b.toggle_mode = true
+		b.text = author + ("," if i < authors.size() - 1 else "")
+		b.tooltip_text = "Search for assets by %s" % author
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		b.set_meta("author", author)
+		var empty := StyleBoxEmpty.new()
+		for st in ["normal", "hover", "focus", "disabled"]:
+			b.add_theme_stylebox_override(st, empty)
+		var selected := StyleBoxFlat.new()
+		selected.bg_color = Color(0, 0, 0, 0)
+		selected.border_color = accent
+		selected.border_width_bottom = 2
+		selected.content_margin_bottom = 1.0
+		b.add_theme_stylebox_override("pressed", selected)
+		b.add_theme_stylebox_override("hover_pressed", selected)
+		if label_font != null:
+			b.add_theme_font_override("font", label_font)
+		if label_font_size > 0:
+			b.add_theme_font_size_override("font_size", label_font_size)
+		b.add_theme_color_override("font_color", normal_color)
+		for fs in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			b.add_theme_color_override(fs, accent)
+		b.pressed.connect(func(): on_activate.call(author))
+		box.add_child(b)
+	return box
+
+
+static func mark_author_links(box: Control, selected_author: String) -> void:
+	if box == null:
+		return
+	for c in box.get_children():
+		if c is Button and c.has_meta("author"):
+			c.set_pressed_no_signal(str(c.get_meta("author")) == selected_author)
