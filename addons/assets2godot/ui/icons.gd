@@ -74,6 +74,26 @@ static func render_logo(px: float) -> Texture2D:
 	return render_svg(LOGO_PATH, px / LOGO_SVG_SIZE)
 
 
+## Provider key → its icon SVG. Anything else falls back to the Blendkit
+## logo — the pointer animation must never lose its visual over an
+## unknown provider.
+const PROVIDER_ICONS := {
+	"ambientcg": "res://addons/assets2godot/logo/ambientcg-icon.svg",
+	"polyhaven": "res://addons/assets2godot/logo/polyhaven-icon.svg",
+	"blendkit": "res://addons/assets2godot/logo/blendkit-icon.svg",
+}
+
+
+## The provider's icon [param px] pixels wide, the colored Blendkit logo
+## for providers without one. SVGs render from their own size, so the
+## scale is measured against the same 320px canvas as the logo.
+static func render_provider_logo(provider: String, px: float) -> Texture2D:
+	var path: String = PROVIDER_ICONS.get(provider, "")
+	if path == "" or not FileAccess.file_exists(path):
+		return render_logo(px)
+	return render_svg(path, px / LOGO_SVG_SIZE)
+
+
 # Mirrors EditorThemeManager::is_dark_icon_and_font(): light icons and fonts
 # on a dark theme.
 static func is_dark_icon_theme() -> bool:

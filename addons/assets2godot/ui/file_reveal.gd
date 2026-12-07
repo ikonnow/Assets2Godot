@@ -24,13 +24,13 @@ static var _rounds := Rounds.new()
 
 ## Select the file in the FileSystem dock, or show it in the OS file manager
 ## when it's outside the project or of a type the dock doesn't list.
-static func reveal(file_path: String) -> void:
+static func reveal(file_path: String, provider := "") -> void:
 	var resource_path := ProjectSettings.localize_path(file_path)
 	if resource_path.begins_with("res://") and is_listed(resource_path):
 		# Freshly downloaded files may not be indexed yet.
 		if await index_file(file_path):
 			EditorInterface.get_file_system_dock().navigate_to_path(resource_path)
-			FilePointer.point_at(resource_path)
+			FilePointer.point_at(resource_path, provider)
 			return
 	OS.shell_show_in_file_manager(ProjectSettings.globalize_path(file_path))
 
