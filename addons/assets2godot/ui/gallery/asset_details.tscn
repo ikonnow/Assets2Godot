@@ -1,6 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://addons/assets2godot/ui/gallery/asset_details.gd" id="1_details"]
+[ext_resource type="Script" path="res://addons/assets2godot/a2g/a2g_zoom_view.gd" id="2_zoom"]
 
 [node name="AssetDetails" type="AcceptDialog"]
 title = "Asset"
@@ -27,12 +28,11 @@ unique_name_in_owner = true
 clip_children = 1
 layout_mode = 2
 
-[node name="Preview" type="TextureRect" parent="Content/Panes/Left/PreviewFrame"]
+[node name="Preview" type="Control" parent="Content/Panes/Left/PreviewFrame"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(400, 400)
 layout_mode = 2
-expand_mode = 1
-stretch_mode = 5
+script = ExtResource("2_zoom")
 
 [node name="Plan" type="Label" parent="Content/Panes/Left/PreviewFrame/Preview"]
 unique_name_in_owner = true
