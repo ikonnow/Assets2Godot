@@ -71,6 +71,7 @@ var _author_links: Control = null
 var _note: Label
 var _file_option: OptionButton
 var _action: Button
+var _show_material: Button
 var _files: Array = []
 ## The resolved texture-format hint ("" = none) — set by show_asset.
 var _ext_hint := ""
@@ -257,14 +258,28 @@ func _ready() -> void:
 	right_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(right_box)
 	var support := Button.new()
-	support.text = "♥ Support"
-	support.tooltip_text = "Polyhaven lives off Patreon — support them like the site asks."
+	support.text = "♥"
+	support.tooltip_text = "Support Polyhaven — it lives off Patreon."
 	support.pressed.connect(func(): OS.shell_open("https://www.patreon.com/polyhaven"))
 	right_box.add_child(support)
 	var web := Button.new()
-	web.text = "View on polyhaven.com"
+	web.text = "View online"
+	web.tooltip_text = "Open this asset on polyhaven.com"
 	web.pressed.connect(func(): OS.shell_open(PhApi.web_url(str(asset.get("slug", "")))))
 	right_box.add_child(web)
+	# Shared across providers: a .tres in the downloaded folder gets the
+	# same Show Material the ambientCG popup offers — the file itself is
+	# what Show File already reveals, the material is the usable asset.
+	_show_material = Button.new()
+	_show_material.visible = false
+	_show_material.text = "Show Material"
+	_show_material.tooltip_text = "Select the material in the FileSystem dock."
+	_show_material.pressed.connect(func():
+		var st: Dictionary = state_getter.call() if state_getter.is_valid() else {}
+		var mat := MatInst.material_file_in(str(st.get("dir", "")))
+		if mat != "":
+			FileReveal.reveal(mat, "polyhaven"))
+	right_box.add_child(_show_material)
 
 	get_ok_button().hide()
 	add_theme_constant_override("buttons_separation", 0)
@@ -878,8 +893,10 @@ func refresh_state() -> void:
 	if st.get("downloading", false):
 		_action.text = "Downloading…"
 		_action.disabled = true
+		_show_material.visible = false
 		return
 	var dir := str(st.get("dir", ""))
+	_show_material.visible = dir != "" and MatInst.material_file_in(dir) != ""
 	if not dir.is_empty():
 		_action.text = "Show File"
 		_action.tooltip_text = "Show the downloaded folder in the file manager."
@@ -893,7 +910,7 @@ func _on_action() -> void:
 	var st: Dictionary = state_getter.call() if state_getter.is_valid() else {}
 	var dir := str(st.get("dir", ""))
 	if not dir.is_empty():
-		FileReveal.reveal(dir)
+		FileReveal.reveal(dir, "polyhaven")
 		hide()
 		return
 	var i := _file_option.selected
