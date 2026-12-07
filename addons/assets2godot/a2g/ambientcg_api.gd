@@ -516,7 +516,7 @@ static func map_label(slug: String) -> String:
 ## fallback-link: find the install, open the file through the OS
 ## association, else point at the official page (Adobe distributes via
 ## Creative Cloud — no stable direct binary to bundle).
-const PLAYER_URL := "https://www.adobe.com/products/substance3d-player.html"
+const PLAYER_URL := "https://helpx.adobe.com/substance-3d-player/desktop/home.html"
 
 
 ## The catalog carries no author field — ambientCG is Lennart Demes'
