@@ -1,7 +1,8 @@
 @tool
 extends Control
-## Points at a file selected in the FileSystem dock: the Blendkit logo
-## shrinks onto it while fading in, then fades out. Purely cosmetic, so it
+## Points at a file selected in the FileSystem dock: the provider's logo
+## (the Blendkit logo without one) shrinks onto it while fading in, then
+## fades out. Purely cosmetic, so it
 ## frees itself quietly whenever the dock doesn't look as expected.
 ##
 ## Relies on the dock internals: one Tree (folders, and files in tree-only
@@ -28,16 +29,18 @@ var _dock: Control
 var _logo: Texture2D
 var _target := Vector2.ZERO
 var _logo_size := 0.0
+var _provider := ""
 
 
 ## Starts pointing at [param resource_path] once the dock selected it.
-static func point_at(resource_path: String) -> void:
+static func point_at(resource_path: String, provider := "") -> void:
 	var dock := EditorInterface.get_file_system_dock()
 	if dock == null or not dock.is_inside_tree():
 		return
 	var pointer := new()
 	pointer._path = resource_path
 	pointer._dock = dock
+	pointer._provider = provider
 	dock.get_window().add_child(pointer)
 
 
@@ -53,7 +56,7 @@ func _ready() -> void:
 		queue_free()
 		return
 	var end_size := END_SIZE * EditorInterface.get_editor_scale()
-	_logo = _mipmapped(Icons.render_logo(end_size * START_SCALE))
+	_logo = _mipmapped(Icons.render_provider_logo(_provider, end_size * START_SCALE))
 	if _logo == null:
 		queue_free()
 		return
