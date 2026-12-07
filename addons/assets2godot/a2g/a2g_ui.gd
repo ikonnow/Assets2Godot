@@ -25,6 +25,30 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	menu.add_theme_font_size_override(&"font_separator_size",
 		menu.get_theme_default_font_size() - 2)
 
+
+## Center a details/dialog window in the editor window, not in the screen.
+## Godot's native popup_centered* methods use the parent window's screen:
+## with the editor docked on one half of an ultrawide monitor they open
+## over unrelated applications, where the popup reads as never opened.
+## Embedded windows already center in their embedder, so keep the engine path.
+static func popup_in_parent_window(window: Window, fallback_ratio := 0.9) -> void:
+	if window.is_embedded():
+		window.popup_centered_clamped(Vector2i.ZERO, fallback_ratio)
+		return
+	var root := window.get_tree().root
+	var parent_pos: Vector2i = root.position
+	var parent_size: Vector2i = root.size
+	var max_size := Vector2i(
+		maxi(1, int(parent_size.x * fallback_ratio)),
+		maxi(1, int(parent_size.y * fallback_ratio)))
+	var popup_size: Vector2i = window.size
+	popup_size.x = mini(popup_size.x, max_size.x)
+	popup_size.y = mini(popup_size.y, max_size.y)
+	var pos := Vector2i(
+		parent_pos.x + int((parent_size.x - popup_size.x) / 2),
+		parent_pos.y + int((parent_size.y - popup_size.y) / 2))
+	window.popup(Rect2i(pos, popup_size))
+
 const KIND_BY_EXT := {
 	"fbx": "model", "obj": "model", "gltf": "model", "glb": "model",
 	"blend": "model", "dae": "model", "stl": "model", "ply": "model",

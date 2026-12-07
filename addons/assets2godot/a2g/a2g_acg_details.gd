@@ -15,6 +15,7 @@ signal tag_selected(tag: String)
 signal author_selected(author: String)
 
 const AcgApi = preload("res://addons/assets2godot/a2g/ambientcg_api.gd")
+const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const MatInst = preload("res://addons/assets2godot/a2g/a2g_material_instances.gd")
 const MatPrev = preload("res://addons/assets2godot/a2g/a2g_material_previews.gd")
 const InstDots = preload("res://addons/assets2godot/a2g/a2g_instance_dots.gd")
@@ -354,8 +355,8 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 		_description.fit_content = false
 		_description.custom_minimum_size.y = max_height
 	reset_size()
-	popup_centered_clamped(Vector2i.ZERO, 0.9)
 	_shown_frame = Engine.get_process_frames()
+	A2GUI.popup_in_parent_window(self, 0.9)
 	await get_tree().process_frame
 	if visible and not _action.disabled:
 		_action.grab_focus()
