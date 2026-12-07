@@ -542,8 +542,16 @@ static func substance_player_path() -> String:
 					continue
 				for sub in d.get_directories():
 					if sub.contains("Substance") and sub.contains("Player"):
+						# The folder mixes the player with psdparse.exe and
+						# the unins000.exe uninstaller — pick the exe named
+						# after the player instead of trusting file order.
+						var exes := []
 						for f in DirAccess.get_files_at(base + "/" + sub):
 							if f.get_extension().to_lower() == "exe":
+								exes.append(f)
+						exes.sort()
+						for f in exes:
+							if f.to_lower().contains("player"):
 								return base + "/" + sub + "/" + f
 		"macOS":
 			if DirAccess.dir_exists_absolute("/Applications/Substance 3D Player.app"):
@@ -557,6 +565,134 @@ static func find_sbsar(dir: String) -> String:
 		if f.get_extension().to_lower() == "sbsar":
 			return dir.path_join(f)
 	return ""
+
+
+## Bitmap slots of a Substance Player export — lowercase filename
+## substrings in priority order. The Player names its files
+## <stem>_Base_Color.<ext> etc., but users rename and other exporters
+## pick their own words, so the match stays a tolerant substring scan.
+const SUBSTANCE_MAP_KEYS := {
+	"albedo": ["base_color", "basecolor", "albedo", "diffuse", "_color"],
+	"normal": ["normal"],
+	"roughness": ["roughness"],
+	"metallic": ["metallic", "metalness"],
+	"height": ["height", "displacement"],
+	"ao": ["ambient_occlusion", "ambientocclusion", "occlusion", "_ao"],
+	"emissive": ["emissive", "emission"],
+}
+## Writing order inside the .tres — stable output for the same input.
+const SUBSTANCE_SLOT_ORDER := ["albedo", "metallic", "roughness", "normal", "height", "ao", "emissive"]
+const SUBSTANCE_IMAGE_EXTS := ["png", "jpg", "jpeg", "webp", "tga", "bmp", "exr", "hdr"]
+
+
+## Bitmaps exported from a substance's .sbsar into the asset dir:
+## {slot: path}, plus "stem" — the shared filename prefix the export
+## gave the maps (FoilSubstance001_COMPILED), used to name the material.
+## Empty when nothing exported. Flat scan only, like find_sbsar.
+static func find_exported_maps(dir: String) -> Dictionary:
+	var out := {}
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension().to_lower() not in SUBSTANCE_IMAGE_EXTS:
+			continue
+		var lower := f.to_lower()
+		for slot in SUBSTANCE_SLOT_ORDER:
+			if out.has(slot):
+				continue
+			for key in SUBSTANCE_MAP_KEYS[slot]:
+				if key in lower:
+					out[slot] = dir.path_join(f)
+					break
+			if out.get(slot) == dir.path_join(f):
+				# One file fills one slot — a name matching several keys
+				# must not spread across the material.
+				break
+	if out.is_empty():
+		return {}
+	# The stem comes off the albedo file when there is one — it is the
+	# one map every export carries — else off whatever came first.
+	var stem_slot := ""
+	for slot in SUBSTANCE_SLOT_ORDER:
+		if out.has(slot):
+			stem_slot = slot
+			if slot == "albedo":
+				break
+	out["stem"] = _export_stem(out[stem_slot], stem_slot)
+	return out
+
+
+## The filename prefix before the map key — Base_Color off
+## FoilSubstance001_COMPILED_Base_Color.webp leaves
+## FoilSubstance001_COMPILED.
+static func _export_stem(path: String, slot: String) -> String:
+	var base := path.get_file().get_basename()
+	var lower := base.to_lower()
+	var cut := -1
+	for key in SUBSTANCE_MAP_KEYS[slot]:
+		var i := lower.find(key)
+		if i > 0 and (cut < 0 or i < cut):
+			cut = i
+	if cut <= 0:
+		return base
+	return base.left(cut).trim_suffix("_").trim_suffix("-").trim_suffix(" ")
+
+
+## Wires the exported bitmaps into a StandardMaterial3D .tres next to
+## them — the same material a converted .blend download produces, written
+## as text so it needs neither imported textures nor Blender. Returns
+## the written path, "" without maps or when the file exists already —
+## overwriting would silently destroy inspector edits.
+static func generate_substance_material(dir: String) -> String:
+	var maps := find_exported_maps(dir)
+	if maps.is_empty():
+		return ""
+	var stem := str(maps.get("stem", ""))
+	if stem == "":
+		stem = dir.get_file()
+	var out_path := dir.path_join(stem + ".tres")
+	if FileAccess.file_exists(out_path):
+		return ""
+	var slots := []
+	for slot in SUBSTANCE_SLOT_ORDER:
+		if maps.has(slot):
+			slots.append(slot)
+	var lines := ["[gd_resource type=\"StandardMaterial3D\" load_steps=%d format=3]" % (slots.size() + 1), ""]
+	for slot in slots:
+		lines.append("[ext_resource type=\"Texture2D\" path=\"./%s\" id=\"%s\"]" % [str(maps[slot]).get_file(), slot])
+	lines.append("")
+	lines.append("[resource]")
+	for slot in slots:
+		match slot:
+			"albedo":
+				lines.append("albedo_texture = ExtResource(\"albedo\")")
+			"metallic":
+				lines.append("metallic_texture = ExtResource(\"metallic\")")
+				lines.append("metallic = 1.0")
+				lines.append("metallic_texture_channel = 4")
+			"roughness":
+				lines.append("roughness_texture = ExtResource(\"roughness\")")
+				lines.append("roughness_texture_channel = 4")
+			"normal":
+				lines.append("normal_texture = ExtResource(\"normal\")")
+				lines.append("normal_enabled = true")
+			"height":
+				lines.append("heightmap_texture = ExtResource(\"height\")")
+				lines.append("heightmap_scale = 1.0")
+				lines.append("heightmap_enabled = true")
+			"ao":
+				lines.append("ao_texture = ExtResource(\"ao\")")
+				lines.append("ao_enabled = true")
+			"emissive":
+				lines.append("emission_enabled = true")
+				lines.append("emission = Color(1, 1, 1, 1)")
+				lines.append("emission_texture = ExtResource(\"emissive\")")
+	var f := FileAccess.open(out_path, FileAccess.WRITE)
+	if f == null:
+		return ""
+	f.store_string("
+".join(lines) + "
+")
+	f.close()
+	return out_path
 
 
 ## Physical size for the popup — the API's centimeters → the site's

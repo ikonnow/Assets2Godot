@@ -71,6 +71,7 @@ var _hint: PanelContainer
 var _hint_text: RichTextLabel
 var _get_player: Button
 var _open_sbsar: Button
+var _gen_material: Button
 var _file_option: OptionButton
 var _action: Button
 var _files: Array = []
@@ -296,12 +297,13 @@ func _ready() -> void:
 	right_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(right_box)
 	var support := Button.new()
-	support.text = "♥ Support"
-	support.tooltip_text = "ambientCG is one person funded by Patreon — support them like the site asks."
+	support.text = "♥"
+	support.tooltip_text = "Support ambientCG — it is one person funded by Patreon."
 	support.pressed.connect(func(): OS.shell_open("https://patreon.com/ambientcg"))
 	right_box.add_child(support)
 	var web := Button.new()
-	web.text = "View on ambientcg.com"
+	web.text = "View online"
+	web.tooltip_text = "Open this asset on ambientcg.com"
 	web.pressed.connect(func(): OS.shell_open(AcgApi.web_url(str(asset.get("slug", "")))))
 	right_box.add_child(web)
 	# Substance-only actions (refresh_state gates them): Player missing
@@ -319,14 +321,49 @@ func _ready() -> void:
 		var st: Dictionary = state_getter.call() if state_getter.is_valid() else {}
 		var sbsar := AcgApi.find_sbsar(str(st.get("dir", "")))
 		if sbsar != "":
-			OS.shell_open(sbsar))
+			_open_in_player(sbsar))
 	right_box.add_child(_open_sbsar)
+	_gen_material = Button.new()
+	_gen_material.visible = false
+	_gen_material.pressed.connect(func():
+		var st: Dictionary = state_getter.call() if state_getter.is_valid() else {}
+		_on_gen_material(str(st.get("dir", ""))))
+	right_box.add_child(_gen_material)
 
 	get_ok_button().hide()
 	add_theme_constant_override("buttons_separation", 0)
 	exclusive = false
 	get_tree().root.focus_entered.connect(_close_if_outside)
 	focus_exited.connect(func(): _close_if_outside.call_deferred())
+
+
+## Launch the .sbsar in Substance Player directly — the file association
+## belongs to whatever registered last (Designer and Sampler both take it),
+## while the button promises the Player. The registry's own verb proves the
+## exe takes the archive path as its plain argument. shell_open stays the
+## fallback when no player is detected at all.
+func _open_in_player(sbsar: String) -> void:
+	var player := AcgApi.substance_player_path()
+	if player != "":
+		var global_sbsar := ProjectSettings.globalize_path(sbsar)
+		OS.create_process(player, [global_sbsar])
+	else:
+		OS.shell_open(sbsar)
+
+
+## The material button's two duties: an existing .tres is revealed, a
+## missing one generated from the exported bitmaps first. The refresh
+## flips the button to its Open state once the file exists.
+func _on_gen_material(dir: String) -> void:
+	if dir == "":
+		return
+	var path := MatInst.material_file_in(dir)
+	if path == "":
+		path = AcgApi.generate_substance_material(dir)
+		if path == "":
+			return
+		refresh_state()
+	FileReveal.reveal(path, "ambientcg")
 
 
 ## Show [param new_asset] (parsed catalog entry) with the flattened file
@@ -928,6 +965,21 @@ func refresh_state() -> void:
 	_get_player.visible = is_sub and not player_found
 	_open_sbsar.visible = is_sub and AcgApi.find_sbsar(dir) != ""
 	_open_sbsar.text = "Open in Substance Player" if player_found else "Open .sbsar file"
+	# Material actions, shared across types: a .tres in the asset folder
+	# gets Show Material; substances without one get Generate instead once
+	# the Player's bitmap export is there. Regenerating is never offered —
+	# it would overwrite inspector edits.
+	var mat_file := MatInst.material_file_in(dir) if dir != "" else ""
+	if mat_file != "":
+		_gen_material.visible = true
+		_gen_material.text = "Show Material"
+		_gen_material.tooltip_text = "Select the material in the FileSystem dock."
+	elif is_sub and dir != "" and not AcgApi.find_exported_maps(dir).is_empty():
+		_gen_material.visible = true
+		_gen_material.text = "Generate Material"
+		_gen_material.tooltip_text = "Wire the exported bitmaps into a StandardMaterial3D .tres next to them."
+	else:
+		_gen_material.visible = false
 	_action.disabled = false
 	if st.get("downloading", false):
 		_action.text = "Downloading…"
@@ -946,7 +998,7 @@ func _on_action() -> void:
 	var st: Dictionary = state_getter.call() if state_getter.is_valid() else {}
 	var dir := str(st.get("dir", ""))
 	if not dir.is_empty():
-		FileReveal.reveal(dir)
+		FileReveal.reveal(dir, "ambientcg")
 		hide()
 		return
 	var i := _file_option.selected
