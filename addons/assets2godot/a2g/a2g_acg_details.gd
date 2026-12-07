@@ -398,8 +398,19 @@ func show_asset(new_asset: Dictionary, options: Array, thumb: Texture2D, res_hin
 	_shown_frame = Engine.get_process_frames()
 	A2GUI.popup_in_parent_window(self, 0.9)
 	await get_tree().process_frame
+	# The first layout pass can measure the wrapping texts before their
+	# widths settle; a native window ratchets taller with a transient
+	# minimum-height spike but never shrinks back, and the expanding
+	# preview keeps the slack. The real content minimum stays correct, so
+	# re-fitting after that first frame snaps a ballooned window back —
+	# a no-op when the layout measured fine.
+	var before_refit := Vector2i(size)
+	reset_size()
+	if Vector2i(size) != before_refit:
+		A2GUI.popup_in_parent_window(self, 0.9)
 	if visible and not _action.disabled:
 		_action.grab_focus()
+
 
 
 ## The widths the panes give the wrapped text, before they are laid out —

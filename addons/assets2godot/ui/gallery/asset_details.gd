@@ -207,6 +207,16 @@ func show_asset(new_asset: Dictionary, thumbnails: Dictionary, new_folder: Strin
 	reset_size()
 	A2GUI.popup_in_parent_window(self, 0.9)
 	await get_tree().process_frame
+	# The first layout pass can measure the wrapping texts before their
+	# widths settle; a native window ratchets taller with a transient
+	# minimum-height spike but never shrinks back, and the expanding
+	# preview keeps the slack. The real content minimum stays correct, so
+	# re-fitting after that first frame snaps a ballooned window back —
+	# a no-op when the layout measured fine.
+	var before_refit := Vector2i(size)
+	reset_size()
+	if Vector2i(size) != before_refit:
+		A2GUI.popup_in_parent_window(self, 0.9)
 	if visible:
 		# Enter acts like on the OK button the dialog hides. Logging in comes
 		# first, an account may have Full Plan already.
