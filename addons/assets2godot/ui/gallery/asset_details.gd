@@ -14,6 +14,8 @@ signal author_selected(author_id: String, author_name: String)
 
 const GalleryApi = preload("res://addons/assets2godot/ui/gallery/gallery_api.gd")
 const FileReveal = preload("res://addons/assets2godot/ui/file_reveal.gd")
+const PreviewMedia = preload("res://addons/assets2godot/a2g/a2g_preview_media.gd")
+const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const ProjectAssets = preload("res://addons/assets2godot/ui/gallery/project_assets.gd")
 const Plans = preload("res://addons/assets2godot/ui/plans.gd")
 const Icons = preload("res://addons/assets2godot/ui/icons.gd")
@@ -172,7 +174,7 @@ func show_asset(new_asset: Dictionary, thumbnails: Dictionary, new_folder: Strin
 		description.custom_minimum_size.y = max_height
 	# A zero size keeps the current one, so start from the minimum.
 	reset_size()
-	popup_centered_clamped(Vector2i.ZERO, 0.9)
+	A2GUI.popup_in_parent_window(self, 0.9)
 	await get_tree().process_frame
 	if visible:
 		# Enter acts like on the OK button the dialog hides. Logging in comes

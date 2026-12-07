@@ -187,8 +187,8 @@ func show_asset(entry: Dictionary, thumb: Texture2D = null) -> void:
 	# dialog opens as big as the content, not as tall as the text.
 	_set_text_widths()
 	reset_size()
-	popup_centered_clamped(Vector2i.ZERO, 0.9)
 	_shown_frame = Engine.get_process_frames()
+	A2GUI.popup_in_parent_window(self, 0.9)
 
 
 ## Footer visibility per entry: res:// files get Open/Reveal-in-FS,
