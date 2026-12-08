@@ -112,6 +112,30 @@ static func dedupe_entries(entries: Array, fallback_urls: Array = []) -> Array:
 	return out
 
 
+## Decode a provider image answer without probing decoders blind: PNG,
+## JPEG and WebP all log editor errors when handed the wrong payload, so
+## the magic bytes pick the one decoder that fits. Unknown/corrupt answers
+## return null and let the caller drop the media slot quietly.
+static func image_from_buffer(body: PackedByteArray) -> Image:
+	if body.size() < 4:
+		return null
+	var img := Image.new()
+	var err := ERR_UNAVAILABLE
+	if body[0] == 0x89 and body[1] == 0x50 and body[2] == 0x4E and body[3] == 0x47:
+		err = img.load_png_from_buffer(body)
+	elif body[0] == 0xFF and body[1] == 0xD8:
+		err = img.load_jpg_from_buffer(body)
+	elif body.size() >= 12 and body.slice(0, 4).get_string_from_ascii() == "RIFF" \
+			and body.slice(8, 12).get_string_from_ascii() == "WEBP":
+		err = img.load_webp_from_buffer(body)
+	return img if err == OK else null
+
+
+static func texture_from_buffer(body: PackedByteArray) -> Texture2D:
+	var img := image_from_buffer(body)
+	return ImageTexture.create_from_image(img) if img != null else null
+
+
 ## Zoom belongs to detailed content. Provider fallback artwork is the one
 ## ambiguous case: catalog cards can be tiny while streamed primary renders
 ## are large, so the texture size participates in the decision there.

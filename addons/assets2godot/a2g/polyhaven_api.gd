@@ -562,15 +562,17 @@ static func supplemental_view_entries(asset: Dictionary, files: Variant) -> Arra
 	var version := img_version(asset)
 	var type := str(asset.get("type", ""))
 	if type in ["model", "texture"] and slug != "":
+		var clay_url := _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/clay.png" % slug.uri_encode(), version)
+		var clay_thumb := clay_url + ("&" if "?" in clay_url else "?") + "height=110&quality=95"
 		out.append({"id": "view_clay", "label": "Clay", "kind": "view", "probe": true,
-			"url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/clay.png" % slug.uri_encode(), version),
-			"thumb_url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/clay.png" % slug.uri_encode(), version) + "&height=110&quality=95"})
+			"url": clay_url, "thumb_url": clay_thumb})
 		if type == "model":
 			for orth in ["front", "side", "top"]:
+				var orth_url := _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/orth_%s.png" % [slug.uri_encode(), orth], version)
+				var orth_thumb := orth_url + ("&" if "?" in orth_url else "?") + "height=110&quality=95"
 				out.append({"id": "view_orth_" + orth, "label": "Ortho " + orth.capitalize(),
 					"kind": "view", "probe": true,
-					"url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/orth_%s.png" % [slug.uri_encode(), orth], version),
-					"thumb_url": _versioned("https://cdn.polyhaven.com/asset_img/renders/%s/orth_%s.png" % [slug.uri_encode(), orth], version) + "&height=110&quality=95"})
+					"url": orth_url, "thumb_url": orth_thumb})
 	if files is Dictionary:
 		var tone: Variant = files.get("tonemapped", null)
 		if tone is Dictionary and str(tone.get("url", "")) != "":

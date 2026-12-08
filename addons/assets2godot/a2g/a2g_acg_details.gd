@@ -523,13 +523,8 @@ func _fetch_preview(url: String) -> void:
 		o._req = null
 		if code != 200:
 			return
-		var img := Image.new()
-		var err := img.load_png_from_buffer(body)
-		if err != OK:
-			err = img.load_webp_from_buffer(body)
-		if err != OK:
-			err = img.load_jpg_from_buffer(body)
-		if err == OK:
+		var img: Image = PreviewMedia.image_from_buffer(body)
+		if img != null:
 			o._primary_loaded(ImageTexture.create_from_image(img)))
 	if _req.request(url, [AcgApi.UA_HEADER]) != OK:
 		_req.queue_free()
@@ -734,13 +729,8 @@ func _prefetch_media_thumb(state: String) -> void:
 			return
 		if code != 200 or not o._media_entries.has(state):
 			return
-		var img := Image.new()
-		var err := img.load_png_from_buffer(body)
-		if err != OK:
-			err = img.load_webp_from_buffer(body)
-		if err != OK:
-			err = img.load_jpg_from_buffer(body)
-		if err != OK:
+		var img: Image = PreviewMedia.image_from_buffer(body)
+		if img == null:
 			return
 		var side := maxi(img.get_width(), img.get_height())
 		if side > 128:
@@ -782,13 +772,8 @@ func _fetch_media(state: String, url: String, token: int) -> void:
 		if code != 200:
 			o._media_answer_failed(state, url, token)
 			return
-		var img := Image.new()
-		var err := img.load_png_from_buffer(body)
-		if err != OK:
-			err = img.load_webp_from_buffer(body)
-		if err != OK:
-			err = img.load_jpg_from_buffer(body)
-		if err != OK:
+		var img: Image = PreviewMedia.image_from_buffer(body)
+		if img == null:
 			o._media_answer_failed(state, url, token)
 			return
 		var tex := ImageTexture.create_from_image(img)
