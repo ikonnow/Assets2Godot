@@ -5,6 +5,64 @@
 This fork continues the Blendkit for Godot lineage under the Assets2Godot
 name. Entries below `0.8.0` are upstream history, kept for reference.
 
+## 0.11.0 - 2026-12-07
+
+### Added
+
+- **Material variations as real instance files**: downloaded materials can
+  grow small sibling `.tres` variations from the quick tile or the Assets
+  context menu. Families stay flat, the active pick is shared by cards,
+  quick tile and details popups, drags carry the active variation, and
+  deleting a download warns when it would take your own instances along.
+- **Live material previews**: variation dots, card thumbnails and the large
+  details preview use the same content-aware material renderer. Inspector
+  edits refresh open previews after a short debounce, unsaved states stay
+  out of the persistent thumbnail cache, and saved files reuse the disk
+  cache by content signature.
+- **Rich provider details media**: ambientCG and Polyhaven popups expose
+  canonical texture maps and real supplementary renders in the media strip
+  and as metadata links. Optional Polyhaven clay/orthographic views are
+  probed before they appear, large media load lazily, and every detailed
+  frame supports wheel zoom, drag panning and double-click fit.
+- **Substance export workflow**: substance details detect Substance 3D
+  Player, open `.sbsar` files in the Player rather than whichever Adobe
+  app owns the association, and turn exported bitmap sets into a text
+  `StandardMaterial3D` next to them. Existing materials are only shown in
+  the FileSystem dock, never regenerated over your edits.
+
+### Changed
+
+- **Details popups behave like editor windows**: they open centered inside
+  the Godot editor window instead of the monitor, refit after the first
+  layout pass instead of keeping a transient ballooned height, keep long
+  metadata wrapped inside the right pane, and scroll overflow media
+  horizontally instead of stretching the dialog.
+- **Metadata links stay in context**: map, tag and author entries use
+  compact wrapping text links. Multi-selecting tags with Shift/Ctrl builds
+  the same search query the provider tabs expect, and BlendKit searches no
+  longer close the details popup.
+- **Consistent provider actions**: ambientCG and Polyhaven footers share
+  compact support/view/material actions, and the FileSystem reveal pointer
+  uses the originating provider's logo instead of always showing BlendKit.
+- **Preview-stage material tiling is safer**: ground tiling now duplicates
+  and edits the active material slot, including `material_override`, without
+  mutating file-backed resources; scene-drop surface reconstruction rejects
+  meshes that cannot expose surface arrays.
+
+### Fixed
+
+- **Zoom panning reaches every corner**: zoomed detail images clamp
+  symmetrically around the centered texture, resize refits unzoomed or
+  shallowly zoomed images, and double-click returns to an exact fit.
+- **Popup focus and first-open layout**: details windows no longer close
+  from same-frame focus churn, and the first-open minimum-height spike is
+  corrected after layout settles.
+- **Quiet image decoding**: provider media decode by payload magic bytes,
+  so ordinary JPEG/WebP/PNG answers no longer print decoder errors while
+  the details gallery fills.
+- **Legacy Polyhaven media URLs**: optional clay/orthographic thumbnails
+  build a valid query string even for catalog rows without `img_version`.
+
 ## 0.10.0 - 2026-11-29
 
 ### Added
