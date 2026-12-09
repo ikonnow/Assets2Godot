@@ -32,6 +32,12 @@ name. Entries below `0.8.0` are upstream history, kept for reference.
 
 ### Changed
 
+- **Catalog browsing stays listener-free**: material-variation UI activates
+  only when a material is really downloaded, so browsing large remote
+  catalogs carries no per-card family or filesystem listeners. Small
+  variation dots reuse native editor previews, high-resolution card renders
+  share one renderer and resolve material signatures outside input frames,
+  and costs scale with downloaded material families rather than catalog size.
 - **Details popups behave like editor windows**: they open centered inside
   the Godot editor window instead of the monitor, refit after the first
   layout pass instead of keeping a transient ballooned height, keep long
