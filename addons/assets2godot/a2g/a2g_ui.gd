@@ -169,13 +169,12 @@ static func asset_card(title: String, kind: String, source: String, path: String
 	return item
 
 
-## The variation dots ride every remote card that resolves to a material
-## family — the strip itself stays hidden until the family grows a
-## second member, so attaching costs nothing for ordinary assets.
-## Remote cards only: a project-file card IS one specific .tres, there
-## is nothing to switch. Attach after _fix_card_filters — the dots need
-## their STOP filter to be clickable, and the fix strips it off every
-## child it finds.
+## The variation dots ride every downloaded remote material card — hidden
+## until a second family member exists. Remote cards only: a project-file
+## card IS one specific .tres, there is nothing to switch. Attachment waits
+## for the card's downloaded-state edge, so browsing a large remote catalog
+## registers no filesystem/material listeners at all; only assets the user
+## actually downloaded pay for family tracking.
 static func _attach_instance_switcher(item: Control, payload: Dictionary) -> void:
 	if str(payload.get("remote_slug", "")) == "":
 		return
@@ -184,19 +183,50 @@ static func _attach_instance_switcher(item: Control, payload: Dictionary) -> voi
 	var dir_cb: Variant = payload.get("remote_dir")
 	if not dir_cb is Callable:
 		return
-	var dir := str(dir_cb.call())
-	if dir == "":
+	if not item.has_signal("a2g_downloaded_changed"):
 		return
-	var root := MatInst.material_file_in(dir)
-	if root == "":
-		return
+	var item_ref := weakref(item)
+	item.connect("a2g_downloaded_changed", func(downloaded: bool):
+		var target := item_ref.get_ref() as Control
+		if target == null:
+			return
+		if downloaded:
+			_ensure_instance_switcher(target, payload)
+		else:
+			_remove_instance_switcher(target))
+
+
+## Attach once, after _fix_card_filters — the dots need their STOP filter
+## to be clickable, and the fix strips it off every child it finds. The
+## root still resolves late: the downloaded-state edge fires before the
+## post-download filesystem scan, and generated materials can settle after
+## conversion. Catalog cards that never download never reach this method.
+static func _ensure_instance_switcher(item: Control, payload: Dictionary) -> void:
 	var clip := item.get_node_or_null("ThumbClip")
-	if clip == null:
+	if clip == null or clip.get_node_or_null("A2GInstanceDots") != null:
+		return
+	var dir_cb: Variant = payload.get("remote_dir")
+	if not dir_cb is Callable:
 		return
 	var dots := preload("res://addons/assets2godot/a2g/a2g_instance_dots.gd").new()
+	dots.name = "A2GInstanceDots"
 	dots.exclude_active = true
 	clip.add_child(dots)
-	dots.setup(root)
+	dots.setup_root_resolver(func() -> String:
+		var dir := str(dir_cb.call())
+		return MatInst.material_file_in(dir) if dir != "" else "")
+
+
+## Deleting the download returns the catalog card to its zero-listener
+## state. remove_child fires _exit_tree immediately, so the switcher
+## unregisters its material/filesystem listeners instead of merely hiding.
+static func _remove_instance_switcher(item: Control) -> void:
+	var clip := item.get_node_or_null("ThumbClip")
+	var dots := clip.get_node_or_null("A2GInstanceDots") if clip != null else null
+	if dots == null:
+		return
+	clip.remove_child(dots)
+	dots.queue_free()
 
 
 ## Lets drags start anywhere on the card: the engine's drag-data lookup
@@ -423,6 +453,14 @@ static func _on_card_gui_input(item: Control, ev: InputEvent) -> void:
 		var asset: Dictionary = item.get("asset")
 		asset_context_menu(asset.get("a2g_payload", {}), item)
 		item.accept_event()
+	elif mb and mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and mb.double_click:
+		var asset: Dictionary = item.get("asset")
+		var payload: Dictionary = asset.get("a2g_payload", {})
+		var path := str(payload.get("path", ""))
+		var local := path if MatInst.is_material_file(path) else _material_file_for(payload)
+		if local != "":
+			MatInst.open_in_editor(local)
+			item.accept_event()
 
 
 ## Builds a throwaway PopupMenu next to the card — freed on hide, so no
@@ -459,7 +497,7 @@ static func asset_context_menu(entry: Dictionary, card: Control) -> void:
 		menu.add_icon_item(_menu_icon("ShowInFileSystem"), "Show in FileSystem", AssetMenu.SHOW_FS)
 		menu.add_icon_item(_menu_icon("Reload"), "Reimport", AssetMenu.REIMPORT)
 		if MatInst.is_material_file(path):
-			menu.add_icon_item(_menu_icon("Duplicate"), "New Material Instance", AssetMenu.NEW_INSTANCE)
+			menu.add_icon_item(_menu_icon("Add"), "New Material Instance", AssetMenu.NEW_INSTANCE)
 	elif is_os_file:
 		# External files can be staged into the project — same intent as
 		# dragging a file from the OS into the FileSystem dock.
@@ -548,9 +586,10 @@ static func _on_asset_menu(id: int, entry: Dictionary) -> void:
 			# Same scan-settled navigate as the quick tile — see the
 			# get_file_type guard rationale in _create_instance there.
 			if fsd != null and efs != null:
-				efs.filesystem_changed.connect(func():
+				var reveal := func():
 					if efs.get_file_type(new_path) != "":
-						fsd.navigate_to_path(new_path), CONNECT_ONE_SHOT)
+						fsd.navigate_to_path(new_path)
+				efs.filesystem_changed.connect(reveal, CONNECT_ONE_SHOT)
 			if efs != null:
 				efs.scan()
 

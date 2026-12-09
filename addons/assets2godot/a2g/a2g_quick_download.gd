@@ -32,13 +32,36 @@ var _entry := {}
 var _card: Control
 
 
+class DragThumb:
+	extends TextureRect
+	var member_path := ""
+
+	func _get_drag_data(_pos: Vector2) -> Variant:
+		if member_path == "" or not FileAccess.file_exists(member_path):
+			return null
+		if texture != null and get_viewport() != null and get_viewport().gui_is_dragging():
+			var preview := Control.new()
+			var tr := TextureRect.new()
+			tr.texture = texture
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.custom_minimum_size = Vector2.ONE * 40
+			preview.add_child(tr)
+			tr.position = -Vector2.ONE * 20
+			set_drag_preview(preview)
+		return {"type": "files", "files": [member_path]}
+
+
 func _ready() -> void:
 	var edscale := EditorInterface.get_editor_scale()
-	# The panel speaks the cards' language: rounded corners, a real
-	# padding frame — compact but consistent, never the square default.
+	# Compact but consistent with the details dialogs: a real padding frame
+	# and square content corners. Native window corners are the OS compositor's
+	# job; painting rounded content corners inside a popup requires per-pixel
+	# transparency, which projects neither enable by default nor support
+	# reliably on every Windows/Vulkan/driver combination.
 	var panel := StyleBoxFlat.new()
 	panel.bg_color = get_theme_color("base_color", "Editor").darkened(0.18)
-	panel.set_corner_radius_all(int(8 * edscale))
+	panel.set_corner_radius_all(0)
 	panel.set_border_width_all(maxi(1, int(1 * edscale)))
 	panel.border_color = get_theme_color("contrast_color", "Editor")
 	var pad := int(10 * edscale)
@@ -56,7 +79,12 @@ func _ready() -> void:
 	_car_left = _arrow_btn("ArrowLeft", "Previous variation", -1)
 	_car_left.visible = false
 	title_row.add_child(_car_left)
-	_car_thumb = TextureRect.new()
+	_car_thumb = DragThumb.new()
+	_car_thumb.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton:
+			if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and event.double_click:
+				MatInst.open_in_editor(_car_thumb.member_path)
+				_car_thumb.accept_event())
 	_car_thumb.custom_minimum_size = Vector2.ONE * 34 * edscale
 	_car_thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_car_thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -237,8 +265,8 @@ func _rebuild_actions() -> void:
 		# the rightmost action.
 		if str(_entry.get("remote_kind", "")).to_lower() in ["material", "texture"] \
 				and MatInst.material_file_in(dir) != "":
-			_actions.add_child(_icon_btn("Duplicate",
-				"New material instance — a variation .tres next to the material, ready to edit in the inspector",
+			_actions.add_child(_icon_btn("Add",
+				"New material instance",
 				func(): _create_instance(dir), "Inst."))
 		# Provider-specific material generation (substance bitmap exports)
 		# — the provider answers applicability through the state callable,
@@ -289,9 +317,10 @@ func _create_instance(dir: String) -> void:
 	# (gdignore'd test fixtures never register at all — the get_file_type
 	# guard keeps both cases silent).
 	if fsd != null and efs != null:
-		efs.filesystem_changed.connect(func():
+		var reveal := func():
 			if efs.get_file_type(new_path) != "":
-				fsd.navigate_to_path(new_path), CONNECT_ONE_SHOT)
+				fsd.navigate_to_path(new_path)
+		efs.filesystem_changed.connect(reveal, CONNECT_ONE_SHOT)
 	if efs != null:
 		efs.scan()
 
@@ -377,8 +406,11 @@ func _rebuild_carousel() -> void:
 	_car_left.visible = idx > 0
 	_car_right.visible = idx < family.size() - 1
 	_car_thumb.tooltip_text = display
-	if has_theme_icon("StandardMaterial3D", "EditorIcons"):
-		_car_thumb.texture = get_theme_icon("StandardMaterial3D", "EditorIcons")
+	_car_thumb.member_path = active
+	# No editor type-icon placeholder here: it flashes as a multicolored
+	# wire cube before the real material sphere arrives. Stay transparent
+	# until the queued render answers, like the card/details dots.
+	_car_thumb.texture = null
 	_queue_carousel_preview(active, null)
 	_car_thumb.visible = true
 

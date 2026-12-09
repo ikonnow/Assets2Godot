@@ -7,6 +7,10 @@ extends Button
 ## button colors with rounded corners; a border shows on hover and focus.
 
 signal selected(asset: Dictionary)
+## Assets2Godot hook: the local downloaded state flipped. Remote-provider
+## cards use this single lifecycle edge to attach optional offline UI; cards
+## that never download never pay for it.
+signal a2g_downloaded_changed(downloaded: bool)
 
 const GalleryApi = preload("res://addons/assets2godot/ui/gallery/gallery_api.gd")
 const Plans = preload("res://addons/assets2godot/ui/plans.gd")
@@ -406,8 +410,11 @@ func set_thumbnail_failed() -> void:
 
 
 func set_downloaded(downloaded: bool) -> void:
+	var changed := _downloaded != downloaded
 	_downloaded = downloaded
 	_update_download()
+	if changed:
+		a2g_downloaded_changed.emit(downloaded)
 
 
 func set_download(download: Dictionary) -> void:

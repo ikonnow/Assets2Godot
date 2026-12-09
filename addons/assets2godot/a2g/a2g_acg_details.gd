@@ -54,6 +54,7 @@ var _title_label: Label
 var _heading: VBoxContainer
 var _switcher
 var _switcher_root := ""
+var _add_instance_btn: Button
 var _thumbs: Node
 var _matinst_listener := Callable()
 var _preview_listener := Callable()
@@ -173,12 +174,32 @@ func _ready() -> void:
 	_switcher = InstDots.new()
 	_switcher.dot_size = InstDots.DETAILS_DOT_SIZE
 	_switcher.left_aligned = true
-	_switcher.max_visible = 8
+	_switcher.max_visible = 7  # the eighth grid slot belongs to the trailing + action
 	_switcher.visible = false
+	_add_instance_btn = Button.new()
+	_add_instance_btn.flat = true
+	_add_instance_btn.tooltip_text = "New material instance"
+	_add_instance_btn.visible = false
+	if has_theme_icon("Add", "EditorIcons"):
+		_add_instance_btn.icon = get_theme_icon("Add", "EditorIcons")
+	else:
+		_add_instance_btn.text = "+"
+	var plus_hover := StyleBoxFlat.new()
+	plus_hover.bg_color = Color(1, 1, 1, 0.12)
+	plus_hover.set_corner_radius_all(int(22 * edscale))
+	plus_hover.shadow_color = Color(1, 1, 1, 0.48)
+	plus_hover.shadow_size = int(10 * edscale)
+	_add_instance_btn.add_theme_stylebox_override("hover", plus_hover)
+	_add_instance_btn.add_theme_stylebox_override("hover_pressed", plus_hover)
+	_add_instance_btn.pressed.connect(_create_material_instance)
+	var switcher_row := HBoxContainer.new()
+	switcher_row.add_theme_constant_override("separation", int(8 * edscale))
+	switcher_row.add_child(_switcher)
+	switcher_row.add_child(_add_instance_btn)
 	var switcher_margin := MarginContainer.new()
 	switcher_margin.add_theme_constant_override("margin_top", int(3 * edscale))
 	switcher_margin.add_theme_constant_override("margin_bottom", int(6 * edscale))
-	switcher_margin.add_child(_switcher)
+	switcher_margin.add_child(switcher_row)
 	_right.add_child(switcher_margin)
 	_right.move_child(switcher_margin, _heading.get_index() + 1)
 	_switcher.variation_activated.connect(_on_switcher_variation_activated)
@@ -1036,14 +1057,34 @@ func _refresh_switcher(st: Dictionary) -> void:
 	if dir == "" or str(asset.get("type", "")).to_lower() not in ["material", "texture"]:
 		_switcher_root = ""
 		_switcher.setup("")
+		if _add_instance_btn != null:
+			_add_instance_btn.visible = false
 		return
 	_switcher_root = MatInst.material_file_in(dir)
 	_switcher.setup(_switcher_root)
+	if _add_instance_btn != null:
+		_add_instance_btn.visible = _switcher_root != ""
 	# Consistency with cards/quick tile: if a variation is already active when
 	# the popup opens, the large preview starts there too — not on stale
 	# provider catalog art. Provider imagery remains available through the
 	# popup's normal frame controls.
 	_render_active_variation()
+
+
+## Create another member of the visible family without leaving the popup.
+## The instance bus refreshes the dots; the scan registers the new resource
+## for the FileSystem dock and subsequent drags. update_file() was probed
+## here and does not add previously unknown files — it only refreshes
+## files the editor filesystem already knows.
+func _create_material_instance() -> void:
+	if _switcher_root == "":
+		return
+	var new_path := MatInst.create_instance(_switcher_root)
+	if new_path == "":
+		return
+	var efs := EditorInterface.get_resource_filesystem()
+	if efs != null:
+		efs.scan()
 
 
 ## MARK: variation preview
