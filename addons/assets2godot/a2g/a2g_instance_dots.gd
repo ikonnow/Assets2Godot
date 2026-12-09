@@ -45,6 +45,8 @@ var max_visible := 3
 var exclude_active := false
 
 var _root := ""
+## Late-bound family resolver for catalog cards that predate their download.
+var _root_resolver := Callable()
 ## member path -> DotButton, persistent across rebuilds in arc mode.
 var _dots := {}
 var _listener := Callable()
@@ -52,6 +54,10 @@ var _preview_listener := Callable()
 var _last_active := ""
 var _ball_glow: TextureRect = null
 var _card_thumbs: Node = null
+## Active path whose current variation render already reached this card.
+## Rebuilds must not re-pay the material-signature cost for a stable image;
+## the dirty-preview hub force-refreshes it when content actually changes.
+var _active_card_rendered := ""
 
 
 class DotButton:
@@ -97,23 +103,46 @@ func _ready() -> void:
 	offset_bottom = -STRIP_BOTTOM * EditorInterface.get_editor_scale()
 	if not resized.is_connected(_on_resized):
 		resized.connect(_on_resized)
-	if not _root.is_empty():
-		_listen()
-		_rebuild()
+	_listen()
+	_rebuild()
 
 
 func setup(root_path: String) -> void:
 	_root = root_path
+	_root_resolver = Callable()
 	if root_path == "":
 		visible = false
 		for c in get_children():
 			remove_child(c)
 			c.queue_free()
 		_dots.clear()
+		_active_card_rendered = ""
 		return
 	if is_node_ready():
 		_listen()
 		_rebuild()
+
+
+## Resolve the family root when it is needed, not when the card is built:
+## provider catalog cards usually exist before the download they represent.
+## The filesystem scan after the download then grows the hidden switcher on
+## the same card instead of requiring a search or plugin reload recreation.
+func setup_root_resolver(cb: Callable) -> void:
+	_root_resolver = cb
+	_root = ""
+	if is_node_ready():
+		_listen()
+		_rebuild()
+
+
+func _resolve_root() -> void:
+	if not _root_resolver.is_valid():
+		return
+	var resolved := str(_root_resolver.call())
+	if resolved != "" and resolved != _root:
+		_root = resolved
+		_last_active = ""
+		_active_card_rendered = ""
 
 
 func _exit_tree() -> void:
@@ -123,12 +152,19 @@ func _exit_tree() -> void:
 		var mat_hub := MatPrev.existing_hub()
 		if mat_hub != null and mat_hub.material_preview_dirty.is_connected(_preview_listener):
 			mat_hub.material_preview_dirty.disconnect(_preview_listener)
+	if _card_thumbs != null and is_instance_valid(_card_thumbs) \
+			and _card_thumbs.rendered.is_connected(_on_card_variation_rendered):
+		_card_thumbs.rendered.disconnect(_on_card_variation_rendered)
 
 
 func _listen() -> void:
 	if _listener.is_valid():
 		return
 	_listener = func(changed_root: String):
+		# A dormant catalog-card switcher has no root yet. Resolve before
+		# comparing — creation of the first instance is exactly the event
+		# that makes the late-bound family knowable.
+		_resolve_root()
 		if changed_root == _root:
 			_rebuild()
 	MatInst.add_listener(_listener)
@@ -141,10 +177,7 @@ func _listen() -> void:
 		# repeat call after an inspector edit regenerates instead of serving
 		# the old path-keyed file thumbnail.
 		if _dots.has(path):
-			if exclude_active:
-				_render_member_preview(path, true)
-			else:
-				_queue_member_preview(path)
+			_queue_member_preview(path)
 		if exclude_active and path == MatInst.active_for(_root):
 			_render_active_card(path, true)
 	var mat_hub := MatPrev.hub()
@@ -167,9 +200,15 @@ func _on_fs_changed() -> void:
 func _rebuild() -> void:
 	if not is_inside_tree():
 		return
+	_resolve_root()
+	if _root == "":
+		custom_minimum_size.x = 0.0
+		visible = false
+		return
 	var family := MatInst.family_of(_root)
 	visible = family.size() >= 2
 	if not visible:
+		custom_minimum_size.x = 0.0
 		for c in get_children():
 			remove_child(c)
 			c.queue_free()
@@ -238,7 +277,7 @@ func _rebuild_arc(family: PackedStringArray) -> void:
 			tw.tween_property(b, "scale", Vector2.ONE * rest, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			tw.tween_property(b, "modulate:a", alpha, 0.25)
 		b.set_meta("rest_scale", rest)
-		_render_member_preview(path)
+		_queue_member_preview(path)
 		placed.append([depth, path])
 	# z-order follows depth: back flanks first, the front ones on top —
 	# nearer planets occlude farther ones where the ring crosses itself
@@ -279,7 +318,8 @@ func _rebuild_row(family: PackedStringArray) -> void:
 	var active_idx := maxi(family.find(active), 0)
 	var window := MatInst.window3(family.size(), active_idx, max_visible)
 	var edscale: float = EditorInterface.get_editor_scale()
-	var px := DETAILS_DOT_SIZE * edscale
+	var px := dot_size * edscale
+	var gap := 8.0 * edscale
 	var x := 0.0
 	custom_minimum_size.y = px
 	for i in range(window[0], window[0] + window[1]):
@@ -287,7 +327,11 @@ func _rebuild_row(family: PackedStringArray) -> void:
 		add_child(b)
 		_queue_member_preview(family[i])
 		b.position = Vector2(x, 0)
-		x += px + 8.0 * edscale
+		x += px + gap
+	# Row mode is used inside container layouts (details popups): publish the
+	# exact width of the visible dots so a trailing action can occupy the next
+	# variation slot instead of being pushed to the far end of the panel.
+	custom_minimum_size.x = maxf(0.0, x - gap)
 	_last_active = active
 
 
@@ -385,6 +429,11 @@ func _make_dot(path: String, is_active: bool, rest: float) -> Button:
 	b.set_meta("glow", glow)
 	b.set_meta("active", is_active)
 	b.set_meta("rest_scale", rest)
+	b.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton:
+			if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and event.double_click:
+				MatInst.open_in_editor(path)
+				b.accept_event())
 	b.mouse_entered.connect(func(): _hover(b, true))
 	b.mouse_exited.connect(func(): _hover(b, false))
 	b.pressed.connect(func():
@@ -399,10 +448,12 @@ static func _hover(b: Button, hovered: bool) -> void:
 	if glow == null or not is_instance_valid(glow):
 		return
 	var active := bool(b.get_meta("active"))
+	var target_alpha := 0.0
 	if active:
-		glow.modulate.a = 0.6 if hovered else 0.45
-	else:
-		glow.modulate.a = 0.25 if hovered else 0.0
+		target_alpha = 0.8 if hovered else 0.45
+	elif hovered:
+		target_alpha = 0.55
+	glow.modulate.a = target_alpha
 	var target := float(b.get_meta("rest_scale")) + (0.1 if hovered else 0.0)
 	var tw := b.create_tween()
 	tw.tween_property(b, "scale", Vector2.ONE * target, 0.08).set_trans(Tween.TRANS_QUAD)
@@ -451,35 +502,32 @@ func _ensure_card_thumbs() -> void:
 		return
 	# Runtime load, not preload: a2g_thumbs already depends on a2g_ui,
 	# which in turn creates this switcher. A compile-time preload here would
-	# close a script-dependency cycle.
+	# close a script-dependency cycle. Cards share one session renderer:
+	# payloads route the answers, one SubViewport rig serves every card.
 	var thumbs_script: GDScript = load("res://addons/assets2godot/a2g/a2g_thumbs.gd")
-	_card_thumbs = thumbs_script.new()
-	# Internal child: implementation detail, not part of the dot ordering or
-	# the child-count contract the coverflow layout/tests use.
-	add_child(_card_thumbs, false, Node.INTERNAL_MODE_BACK)
-	_card_thumbs.rendered.connect(_on_card_variation_rendered)
-
-
-func _render_member_preview(path: String, force_refresh := false) -> void:
-	if path == "" or not path.begins_with("res://") or not FileAccess.file_exists(path):
-		return
-	_ensure_card_thumbs()
-	_card_thumbs.request_material({"dot": path}, path, force_refresh)
+	_card_thumbs = thumbs_script.shared()
+	if _card_thumbs != null and not _card_thumbs.rendered.is_connected(_on_card_variation_rendered):
+		_card_thumbs.rendered.connect(_on_card_variation_rendered)
 
 
 func _render_active_card(path: String, force_refresh := false) -> void:
 	if not exclude_active or path == "" or not path.begins_with("res://") \
 			or not FileAccess.file_exists(path):
 		return
+	if not force_refresh and _active_card_rendered == path:
+		return
+	if force_refresh:
+		_active_card_rendered = ""
 	_ensure_card_thumbs()
-	_card_thumbs.request_material(path, path, force_refresh)
+	_card_thumbs.request_material(path, path, force_refresh, 0, true)
 
 
 func _on_card_variation_rendered(payload: Variant, texture: Texture2D) -> void:
 	if texture == null:
 		return
 	if payload is Dictionary and str(payload.get("dot", "")) != "":
-		var db: Button = _dots.get(str(payload.get("dot", "")))
+		var dot_path := str(payload.get("dot", ""))
+		var db: Button = _dots.get(dot_path)
 		if db != null and is_instance_valid(db) and db.get_child_count() >= 2:
 			(db.get_child(1) as TextureRect).texture = texture
 		return
@@ -489,6 +537,7 @@ func _on_card_variation_rendered(payload: Variant, texture: Texture2D) -> void:
 	if card != null and is_instance_valid(card):
 		card.set_meta("a2g_material_thumb", true)
 		card.call("set_thumb_texture", texture, true)
+		_active_card_rendered = str(payload)
 
 
 func _owning_card() -> Control:

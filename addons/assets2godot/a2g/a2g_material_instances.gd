@@ -129,6 +129,7 @@ static func create_instance(parent_path: String) -> String:
 	var err := ResourceSaver.save(inst, target)
 	if err != OK or not FileAccess.file_exists(target):
 		return ""
+	_ping_listeners(root)
 	return target
 
 
@@ -189,6 +190,20 @@ static func is_material_file(path: String) -> bool:
 		return line.begins_with("[gd_resource") and "Material" in line
 	return ResourceLoader.exists(path, "Material")
 
+## Open a material exactly as a FileSystem double-click would. The public
+## editor API keeps normal selection semantics: the next selected object
+## replaces the resource in the inspector again.
+static func open_in_editor(path: String) -> void:
+	var mat_path := active_for(path)
+	var res: Resource = ResourceLoader.load(mat_path)
+	if res is Material:
+		# Public editor API, matching the FileSystem dock double-click exactly.
+		# edit_resource() deliberately does not pin the inspector: selecting
+		# another node or object replaces it again, unlike sub-inspector
+		# resource_selected emission, which hijacks the inspector breadcrumb.
+		EditorInterface.edit_resource(res)
+
+
 # MARK: families + active variation
 #
 # The active variation is the UI-wide answer to "which member of this
@@ -207,14 +222,26 @@ static var _listeners: Array = []
 ## variant number: [root, <stem>.2, <stem>.3, …]. Members are the
 ## instances whose metadata links THEM to this root — a folder can hold
 ## several families, and dot-named strays without linkage stay out.
-static func family_of(path: String) -> Array:
+static func family_of(path: String) -> PackedStringArray:
 	var root := root_for(path)
-	var members := [root]
+	var members := PackedStringArray([root])
 	var numbered := []
-	for inst in instances_in(root.get_base_dir()):
-		if instance_parent(inst) != root:
-			continue
-		numbered.append([variant_number(inst, root), inst])
+	# Families are flat by contract: instances are siblings of their root.
+	# Scan only that one directory here — the recursive instances_in() walk
+	# is for delete warnings, and repeating it per card would price texture
+	# subfolders into every UI refresh.
+	var dir := root.get_base_dir()
+	var da := DirAccess.open(dir)
+	if da != null:
+		da.list_dir_begin()
+		var f := da.get_next()
+		while not f.is_empty():
+			var inst := dir.path_join(f)
+			if not da.current_is_dir() and is_instance_path(inst) \
+					and instance_parent(inst) == root:
+				numbered.append([variant_number(inst, root), inst])
+			f = da.get_next()
+		da.list_dir_end()
 	numbered.sort_custom(func(a, b): return a[0] < b[0])
 	for pair in numbered:
 		members.append(pair[1])
@@ -254,6 +281,12 @@ static func set_active(root_path: String, member: String) -> void:
 		_active.erase(root_path)
 	else:
 		_active[root_path] = member
+	_ping_listeners(root_path)
+
+
+## Family-shape and active-pick changes share the same UI invalidation:
+## every listener re-reads family_of()/active_for() for the root it shows.
+static func _ping_listeners(root_path: String) -> void:
 	for i in range(_listeners.size() - 1, -1, -1):
 		var cb: Callable = _listeners[i]
 		if cb.is_valid():

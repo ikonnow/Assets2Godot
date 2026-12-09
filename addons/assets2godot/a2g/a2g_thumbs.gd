@@ -34,6 +34,43 @@ const CACHE_DIR := "a2g/thumbs"
 ## algorithms are invalid even when the source file is unchanged.
 const RENDER_VERSION := 4
 const IMAGE_EXTS := ["png", "jpg", "jpeg", "tga", "bmp", "webp", "exr", "hdr", "svg"]
+const SHARED_NAME := "A2GSharedThumbs"
+const SCRIPT_PATH := "res://addons/assets2godot/a2g/a2g_thumbs.gd"
+
+static var _shared_ref: WeakRef = null
+
+
+## Session-wide renderer for high-fanout surfaces such as card variation
+## dots. One SubViewport rig can serve every payload because callers already
+## receive their payload back; creating one rig per card multiplies GPU
+## resources and editor-tree cost by the number of downloaded materials.
+static func shared() -> Node:
+	if _shared_ref != null:
+		var existing: Object = _shared_ref.get_ref()
+		if is_instance_valid(existing):
+			return existing as Node
+	var base := EditorInterface.get_base_control()
+	if base != null:
+		var found := base.find_child(SHARED_NAME, true, false)
+		if found != null and found.get_script() != null \
+				and found.get_script().resource_path == SCRIPT_PATH:
+			_shared_ref = weakref(found)
+			return found
+	var inst: Node = new()
+	inst.name = SHARED_NAME
+	if base != null:
+		base.add_child(inst)
+	_shared_ref = weakref(inst)
+	return inst
+
+
+## The already-live shared rig without creating one — teardown code must
+## never resurrect it while the plugin is being dismantled.
+static func existing_shared() -> Node:
+	if _shared_ref == null:
+		return null
+	var existing: Object = _shared_ref.get_ref()
+	return existing as Node if is_instance_valid(existing) else null
 
 var _viewport: SubViewport
 var _camera: Camera3D
@@ -102,17 +139,37 @@ func request(payload: Variant, path: String) -> void:
 ## memory only until the resource is saved. [param force_refresh] is the
 ## hub's edit notification: it drops an older same-path render/queue entry
 ## so a slow previous answer cannot overwrite the newer edit.
-func request_material(payload: Variant, path: String, force_refresh := false, render_size := 0) -> void:
+func request_material(payload: Variant, path: String, force_refresh := false, render_size := 0, defer_state := false) -> void:
 	# Material lookup needs the same content signature for the unsaved check,
-	# memory hit and disk hit. Compute it once per request; hashing it three
-	# times dominated the synchronous cached-click path. Completion still
-	# re-signs freshly in _finish because the material may change while the
-	# asynchronous viewport render is in flight.
-	var state := _material_state(path)
-	var live := bool(state.get("live", false))
+	# memory hit and disk hit. Interactive surfaces pay it synchronously so a
+	# warm click can answer in the same frame; high-fanout card grids pass
+	# defer_state and pay one signature per frame instead of hitching the grid.
 	if force_refresh:
 		invalidate(path)
+	if defer_state:
+		_queue_material_state(payload, path, force_refresh, render_size)
+		return
+	var state := _material_state(path)
+	var live := bool(state.get("live", false))
 	_queue_request(payload, path, force_refresh or live, live, str(state.get("tag", "")), render_size)
+
+
+## Resolution-stage material request. The expensive content signature is
+## computed when the queue reaches the item, never in the caller's input or
+## rebuild frame; cache hits still answer synchronously once resolution runs.
+func _queue_material_state(payload: Variant, path: String, force_refresh := false, render_size := 0) -> void:
+	_sync_size()
+	if render_size <= 0:
+		render_size = _size
+	for it in _queue:
+		if it["path"] != path or int(it.get("size", _size)) != render_size or not bool(it.get("resolve_state", false)):
+			continue
+		it["payload"] = payload
+		it["force"] = bool(it.get("force", false)) or force_refresh
+		return
+	_queue.append({"payload": payload, "path": path, "size": render_size,
+		"resolve_state": true, "force": force_refresh})
+	set_process(true)
 
 
 func _cache_key(path: String, content_tag := "", render_size := 0) -> String:
@@ -286,6 +343,13 @@ func _process(_delta: float) -> void:
 	for i in mini(PER_FRAME, _queue.size()):
 		var item: Dictionary = _queue.pop_front()
 		var path: String = item["path"]
+		if bool(item.get("resolve_state", false)):
+			var state := _material_state(path)
+			var live := bool(state.get("live", false))
+			var force := bool(item.get("force", false))
+			_queue_request(item["payload"], path, force or live, live,
+				str(state.get("tag", "")), int(item.get("size", 0)))
+			continue
 		var ext := path.get_extension().to_lower()
 		if ext in IMAGE_EXTS:
 			_handle_image(item)
