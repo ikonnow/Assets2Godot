@@ -250,7 +250,7 @@ func _material_state(path: String) -> Dictionary:
 	if not (res is Material):
 		return {"live": false, "tag": _content_tag(path)}
 	if ClassDB.class_has_method("EditorInterface", "is_object_edited") \
-			and EditorInterface.is_object_edited(res):
+			and bool(EditorInterface.call("is_object_edited", res)):
 		return {"live": true, "tag": ""}
 	var live_tag := _resource_content_tag(res)
 	return {"live": live_tag != _saved_content_tag(path, live_tag), "tag": live_tag}
