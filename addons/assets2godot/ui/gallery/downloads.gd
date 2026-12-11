@@ -22,6 +22,7 @@ const ProjectAssets = preload("res://addons/assets2godot/ui/gallery/project_asse
 const FileReveal = preload("res://addons/assets2godot/ui/file_reveal.gd")
 const Conversions = preload("res://addons/assets2godot/conversions.gd")
 const FileOps = preload("res://addons/assets2godot/file_ops.gd")
+const StreamedImports = preload("res://addons/assets2godot/a2g/a2g_streamed_imports.gd")
 
 ## How long before a Send to Godot task first shows its asset folder may have
 ## changed, and how long after to keep looking for it, in seconds.
@@ -169,6 +170,7 @@ func _apply_task(task: Dictionary, base_id: String) -> void:
 			dl.progress = 100
 			dl.message = ""
 			download_finished.emit(base_id)
+			StreamedImports.rewrite_download_tree(dl.file_path.get_base_dir())
 			_scan_download(dl.file_path)
 		"error", "cancelled":
 			var message := str(task.get("message", "")) if status == "error" else ""
@@ -441,6 +443,7 @@ func _finish_web_download(task: Dictionary) -> void:
 		_plugin.log_warning("Could not move %s into %s" % [staged, _plugin.download_dir])
 		return
 	_log_finished(path, converted)
+	StreamedImports.rewrite_download_tree(path.get_base_dir())
 	_scan_download(path)
 	web_download_finished.emit(path)
 

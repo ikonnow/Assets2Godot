@@ -9,6 +9,7 @@ const Icons = preload("res://addons/assets2godot/ui/icons.gd")
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const PhApi = preload("res://addons/assets2godot/a2g/polyhaven_api.gd")
 const Conversions = preload("res://addons/assets2godot/conversions.gd")
+const StreamedImports = preload("res://addons/assets2godot/a2g/a2g_streamed_imports.gd")
 const PhMenuButton = preload("res://addons/assets2godot/a2g/a2g_ph_menu_button.gd")
 const PhDetails = preload("res://addons/assets2godot/a2g/a2g_ph_details.gd")
 
@@ -986,6 +987,7 @@ func _dl_finish() -> void:
 	await Conversions.apply_alpha(_dl_dest)
 	_converting = false
 	Conversions.keep_unimported(_dl_dest)
+	StreamedImports.rewrite_download_tree(_dl_dest)
 	_dl_done[slug] = _dl_dest
 	_disk_slugs_at = 0.0
 	_status.text = "Downloaded %s → %s%s" % [str(_dl_asset.get("name", slug)), A2GUI.short_path(_dl_dest), note]

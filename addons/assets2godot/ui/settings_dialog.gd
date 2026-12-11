@@ -29,6 +29,9 @@ var _a2g_view: OptionButton
 var _a2g_thumb: OptionButton
 var _a2g_cap: OptionButton
 var _a2g_files: CheckBox
+var _texture_streaming: CheckBox
+var _streamed_imports: CheckBox
+var _stream_warning: Label
 var _a2g_panel: OptionButton
 var _a2g_tablogos: CheckBox
 # Provider tab switches — provider key → its CheckBox, same rows the
@@ -110,6 +113,29 @@ func setup(new_plugin: EditorPlugin) -> void:
 		_row("%s resolution" % p["title"], res,
 			"Resolution preselected for %s downloads — the provider tab's Resolution dropdown writes the same setting." % p["title"])
 		_res_rows[p["key"]] = res
+
+	if plugin.streamed_texture_import_supported():
+		_section("Texture streaming (Godot 4.8)", "Experimental texture streaming for newly downloaded material maps.
+These are project settings, shared through project.godot. Both switches must be on before A2G rewrites imports.")
+		_texture_streaming = CheckBox.new()
+		_texture_streaming.name = "TextureStreamingEnabled"
+		_texture_streaming.text = "Enable Godot texture streaming"
+		_texture_streaming.toggled.connect(plugin.set_texture_streaming_enabled)
+		_row("Texture streaming", _texture_streaming, "Godot 4.8's experimental streamed-texture pipeline.
+Requires a renderer with streaming support and an editor restart; Compatibility renders it ineffective.")
+		_streamed_imports = CheckBox.new()
+		_streamed_imports.name = "StreamedTextureImports"
+		_streamed_imports.text = "Import downloaded material maps as streamed textures"
+		_streamed_imports.toggled.connect(plugin.set_streamed_texture_imports)
+		_row("Streamed A2G imports", _streamed_imports, "When both switches are on, fresh in-project downloads in material texture folders are rewritten before their first scan.
+The resulting .import files require Godot 4.8 or newer. Existing and hand-edited imports are left untouched.")
+		_stream_warning = Label.new()
+		_stream_warning.name = "TextureStreamingWarning"
+		_stream_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_stream_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+		_stream_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
+		_stream_warning.text = _texture_streaming_warning()
+		_row("Streaming warning", _stream_warning, _stream_warning.text)
 
 	_player_path = LineEdit.new()
 	_player_path.text_submitted.connect(func(_t): _apply_player_path())
@@ -246,6 +272,11 @@ func _load() -> void:
 	_terrain_relief.set_value_no_signal(float(_es(AcgTerrain.SETTING_RELIEF, AcgTerrain.DEFAULT_RELIEF_M)))
 	_terrain_res.select(maxi(0, [129, 257, 513, 1025].find(int(_es(AcgTerrain.SETTING_RES, AcgTerrain.GRID_RES)))))
 	_tex_format.select(maxi(0, ["auto", "jpg", "png"].find(str(_es("assets2godot/texture_format", "auto")))))
+	if _texture_streaming != null:
+		_texture_streaming.set_pressed_no_signal(plugin.texture_streaming_enabled())
+		_streamed_imports.set_pressed_no_signal(plugin.streamed_texture_imports_enabled())
+		_stream_warning.text = _texture_streaming_warning()
+		_stream_warning.tooltip_text = _stream_warning.text
 	for p in PROVIDER_DEFAULTS:
 		var key := str(p["key"])
 		_fmt_rows[key].select(maxi(0, ["default", "auto", "jpg", "png"].find(
@@ -258,6 +289,22 @@ func _load() -> void:
 ## A2G menu's check rows use, so tab visibility applies immediately.
 func _on_provider_enabled(on: bool, key: String) -> void:
 	plugin.set_provider_enabled(key, on)
+
+
+## Renderer caveat plus the compatibility/restart warning every streamed
+## import user must see. Mobile and Compatibility are warnings, not blocks:
+## the user may be editing for another target or evaluating the feature.
+func _texture_streaming_warning() -> String:
+	var renderer := str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
+	if renderer.is_empty():
+		renderer = "forward_plus"
+	var caveat := ""
+	match renderer:
+		"gl_compatibility":
+			caveat = "This project uses the Compatibility renderer, where texture streaming has no useful effect. "
+		"mobile":
+			caveat = "This project uses the Mobile renderer; texture streaming support and memory behavior are platform-dependent. "
+	return caveat + "Experimental — changing texture streaming needs an editor restart. Streamed .import files cannot be imported by Godot versions before 4.8, and both switches are required before A2G rewrites downloads."
 
 
 ## Reads/writes the assets2godot/* editor settings — these rows have no
