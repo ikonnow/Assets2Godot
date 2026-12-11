@@ -8,6 +8,7 @@ extends PanelContainer
 const Icons = preload("res://addons/assets2godot/ui/icons.gd")
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const PhApi = preload("res://addons/assets2godot/a2g/polyhaven_api.gd")
+const A2GFuzzy = preload("res://addons/assets2godot/a2g/a2g_fuzzy.gd")
 const Conversions = preload("res://addons/assets2godot/conversions.gd")
 const StreamedImports = preload("res://addons/assets2godot/a2g/a2g_streamed_imports.gd")
 const PhMenuButton = preload("res://addons/assets2godot/a2g/a2g_ph_menu_button.gd")
@@ -433,15 +434,27 @@ func _rebuild() -> void:
 	var text := _search.text
 	var cat := str(_cat_btn.get_selected_metadata()) if _cat_btn.selected > 0 else ""
 	var downloaded := _downloaded_slugs()
-	var shown := 0
-	var matched := 0
+	# Structural filters come first; the exact/fuzzy helper ranks only the
+	# rows that are really eligible in this view.
+	var candidate_assets := []
+	var candidate_texts := []
 	for a in _assets:
 		var slug := str(a.get("slug", ""))
-		if not PhApi.matches(a, text) or not PhApi.in_category(a, cat):
+		if not PhApi.in_category(a, cat):
 			continue
 		if _dl_only and not downloaded.has(slug):
 			continue
-		matched += 1
+		candidate_assets.append(a)
+		candidate_texts.append(PhApi.match_text(a))
+	var filter := A2GFuzzy.filter_indices(candidate_texts, text)
+	var ordered := []
+	for index in filter.get("indices", []):
+		ordered.append(candidate_assets[int(index)])
+	var fuzzy_count := int(filter.get("fuzzy_count", 0))
+	var shown := 0
+	var matched := ordered.size()
+	for a in ordered:
+		var slug := str(a.get("slug", ""))
 		if shown >= PAGE_MAX:
 			continue
 		shown += 1
@@ -464,13 +477,14 @@ func _rebuild() -> void:
 	# The Retry only matters while the catalog itself is missing.
 	_retry.visible = _assets.is_empty()
 	var total := _assets.size()
+	var fuzzy_suffix := " + %d fuzzy" % fuzzy_count if fuzzy_count > 0 else ""
 	if total == 0:
 		_status.text = "Polyhaven unreachable — offline or fetch failed." if catalog_state == 2 \
 			else "Nothing loaded yet."
 	elif shown < matched:
-		_status.text = "Showing %d of %d matches (%d catalog)" % [shown, matched, total]
+		_status.text = "Showing %d of %d matches (%d catalog)%s" % [shown, matched, total, fuzzy_suffix]
 	elif text.strip_edges() != "" or cat != "":
-		_status.text = "%d matches of %d" % [matched, total]
+		_status.text = "%d matches of %d%s" % [matched, total, fuzzy_suffix]
 	else:
 		_status.text = "%d assets" % total
 	A2GUI.update_columns(_scroll, _grid, _border)

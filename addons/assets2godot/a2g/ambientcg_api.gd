@@ -236,13 +236,9 @@ static func parse_downloads(raw: Variant) -> Array:
 	return list if list is Array else []
 
 
-## Free-text match over the loaded subset — the site's `q` is server-side,
-## but the tab holds the full facet result so name/id/tags/maps/technique/
-## collections filter instantly like the site's search box.
-static func matches(asset: Dictionary, text: String) -> bool:
-	var t := text.strip_edges().to_lower()
-	if t.is_empty():
-		return true
+## The exact free-text corpus used by the catalog filter — one joined
+## string keeps the historical cross-field substring behavior intact.
+static func match_text(asset: Dictionary) -> String:
 	var hay := PackedStringArray([str(asset.get("name", "")), str(asset.get("slug", "")),
 		str(asset.get("technique", "")), str(asset.get("type", ""))])
 	for v in asset.get("tags", []):
@@ -251,7 +247,17 @@ static func matches(asset: Dictionary, text: String) -> bool:
 		hay.append(str(v))
 	for v in asset.get("collections", []):
 		hay.append(str(v))
-	return " ".join(hay).to_lower().contains(t)
+	return " ".join(hay)
+
+
+## Free-text match over the loaded subset — the site's `q` is server-side,
+## but the tab holds the full facet result so name/id/tags/maps/technique/
+## collections filter instantly like the site's search box.
+static func matches(asset: Dictionary, text: String) -> bool:
+	var t := text.strip_edges().to_lower()
+	if t.is_empty():
+		return true
+	return match_text(asset).to_lower().contains(t)
 
 
 ## Client mirror of the site's sorts over the fetched subset: "popular"
