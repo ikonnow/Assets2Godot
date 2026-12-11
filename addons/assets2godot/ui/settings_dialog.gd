@@ -32,6 +32,8 @@ var _a2g_files: CheckBox
 var _texture_streaming: CheckBox
 var _streamed_imports: CheckBox
 var _stream_warning: Label
+var _contact_shadows: CheckBox
+var _contact_warning: Label
 var _a2g_panel: OptionButton
 var _a2g_tablogos: CheckBox
 # Provider tab switches — provider key → its CheckBox, same rows the
@@ -136,6 +138,21 @@ The resulting .import files require Godot 4.8 or newer. Existing and hand-edited
 		_stream_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 		_stream_warning.text = _texture_streaming_warning()
 		_row("Streaming warning", _stream_warning, _stream_warning.text)
+
+	if plugin.contact_shadows_supported():
+		_section("Contact shadows (Godot 4.8)", "Forward+ contact-shadow rendering.\nThis is a project setting, shared through project.godot; enabling it never edits the open scene or its lights.")
+		_contact_shadows = CheckBox.new()
+		_contact_shadows.name = "ContactShadowsEnabled"
+		_contact_shadows.text = "Enable contact shadows"
+		_contact_shadows.toggled.connect(plugin.set_contact_shadows_enabled)
+		_row("Contact shadows", _contact_shadows, "Sharper contact detail for DirectionalLight3D shadows in Forward+.\nCosts the normal/roughness prepass on the GPU; other lights and renderers are unaffected.")
+		_contact_warning = Label.new()
+		_contact_warning.name = "ContactShadowsWarning"
+		_contact_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_contact_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+		_contact_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
+		_contact_warning.text = _contact_shadow_warning()
+		_row("Contact-shadow warning", _contact_warning, _contact_warning.text)
 
 	_player_path = LineEdit.new()
 	_player_path.text_submitted.connect(func(_t): _apply_player_path())
@@ -277,6 +294,10 @@ func _load() -> void:
 		_streamed_imports.set_pressed_no_signal(plugin.streamed_texture_imports_enabled())
 		_stream_warning.text = _texture_streaming_warning()
 		_stream_warning.tooltip_text = _stream_warning.text
+	if _contact_shadows != null:
+		_contact_shadows.set_pressed_no_signal(plugin.contact_shadows_enabled())
+		_contact_warning.text = _contact_shadow_warning()
+		_contact_warning.tooltip_text = _contact_warning.text
 	for p in PROVIDER_DEFAULTS:
 		var key := str(p["key"])
 		_fmt_rows[key].select(maxi(0, ["default", "auto", "jpg", "png"].find(
@@ -305,6 +326,16 @@ func _texture_streaming_warning() -> String:
 		"mobile":
 			caveat = "This project uses the Mobile renderer; texture streaming support and memory behavior are platform-dependent. "
 	return caveat + "Experimental — changing texture streaming needs an editor restart. Streamed .import files cannot be imported by Godot versions before 4.8, and both switches are required before A2G rewrites downloads."
+
+
+## Contact shadows are a project-wide renderer switch, not a per-light
+## assist — the warning names both the Forward+ reach and the prepass cost.
+func _contact_shadow_warning() -> String:
+	var renderer := str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
+	var caveat := ""
+	if renderer != "" and renderer != "forward_plus":
+		caveat = "This project does not use the Forward+ renderer, so this switch is inactive here. "
+	return caveat + "Project-wide Forward+ setting: contact shadows sharpen the contact end of shadows cast by DirectionalLight3D nodes with Shadows enabled; other lights are unaffected. Enabling them also enables the normal/roughness prepass, which costs GPU time and memory. This writes only the project setting — no scene or light changes."
 
 
 ## Reads/writes the assets2godot/* editor settings — these rows have no

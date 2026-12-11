@@ -1227,6 +1227,21 @@ func set_streamed_texture_imports(enabled: bool) -> void:
 	save_project_setting(A2GStreamedImports.SETTING_STREAMED_TEXTURES, enabled)
 
 
+## Contact shadows are the renderer's own project setting. Like texture
+## streaming, startup only reads it — the settings checkbox is the only
+## writer, and it never touches lights or edited scenes.
+func contact_shadows_supported() -> bool:
+	return A2GCompat.contact_shadows_supported()
+
+
+func contact_shadows_enabled() -> bool:
+	return bool(ProjectSettings.get_setting(A2GCompat.SETTING_CONTACT_SHADOWS, false))
+
+
+func set_contact_shadows_enabled(enabled: bool) -> void:
+	save_project_setting(A2GCompat.SETTING_CONTACT_SHADOWS, enabled)
+
+
 func set_resolution(new_resolution: String) -> void:
 	if new_resolution == resolution:
 		return

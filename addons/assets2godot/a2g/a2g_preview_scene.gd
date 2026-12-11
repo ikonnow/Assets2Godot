@@ -394,7 +394,11 @@ func _wire_ui(vb: VBoxContainer) -> void:
 	# Blend into the panel: no boxed line-edit background — the value
 	# reads like the labels around it, the arrows keep the affordance.
 	uv_spin.get_line_edit().flat = true
-	uv_spin.prefix = "×"
+	if uv_spin.get("format") != null:
+		uv_spin.set("format", "×%.2f")
+		uv_spin.prefix = ""
+	else:
+		uv_spin.prefix = "×"
 	uv_slider.value_changed.connect(
 		func(v: float) -> void:
 			var o = wr.get_ref()
