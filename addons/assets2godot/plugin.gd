@@ -60,6 +60,7 @@ const SOURCES_URL = "https://github.com/ikonnow/Assets2Godot"
 const ISSUES_URL = "https://github.com/ikonnow/Assets2Godot/issues"
 
 const GalleryScene = preload("res://addons/assets2godot/ui/gallery/gallery.tscn")
+const A2GCompat = preload("res://addons/assets2godot/a2g/a2g_compat.gd")
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const A2GDock = preload("res://addons/assets2godot/a2g/a2g_dock.gd")
 const A2GBrowser = preload("res://addons/assets2godot/a2g/a2g_browser.gd")
@@ -167,6 +168,9 @@ var _ctx_scene: EditorContextMenuPlugin
 ## because the class only exists on Godot 4.6+ (ClassDB instantiation
 ## keeps this plugin parsing on older versions).
 var _a2g_dock_shell: Variant
+## Tri-state cache for the native 4.8 main-screen dock probe — null until
+## the first caller (the engine may ask _has_main_screen before _enter_tree).
+var _native_main_dock = null
 ## One settings dialog for the whole plugin — the A2G menu and the
 ## BlendKit menu both open it; whoever builds first parents it to the
 ## editor's base control, the other just pops it.
@@ -304,27 +308,20 @@ func _exit_tree() -> void:
 		if is_instance_valid(ov):
 			ov.queue_free()
 	_drop_overlays.clear()
-	# Undock first — main_screen is freed below, the dock shell with it.
-	if _panel_docked:
-		if _a2g_dock_shell != null and has_method(&"remove_dock"):
-			call("remove_dock", _a2g_dock_shell)
-		elif _a2g_dock_shell == null and has_method(&"remove_control_from_docks"):
-			call("remove_control_from_docks", main_screen)
-	if _a2g_dock_shell != null:
-		_a2g_dock_shell.queue_free()
-		_a2g_dock_shell = null
-	if _a2g_placeholder != null:
-		_a2g_placeholder.queue_free()
-		_a2g_placeholder = null
-	# The shared settings dialog lives on the editor's base control —
-	# it outlives the plugin's own children unless freed here.
-	if settings_dialog != null:
-		settings_dialog.queue_free()
-		settings_dialog = null
-	# The children go with the plugin; the panes live in the main screen.
-	if main_screen:
-		main_screen.queue_free()
-		main_screen = null
+	if native_main_dock():
+		# Native cleanup is exactly unregister + shell free. main_screen is
+		# the shell's content child and must not be queued a second time.
+		if _a2g_dock_shell != null:
+			if has_method(&"remove_dock"):
+				call("remove_dock", _a2g_dock_shell)
+			_a2g_dock_shell.queue_free()
+			_a2g_dock_shell = null
+			main_screen = null
+		elif main_screen != null:
+			# Unreachable after a successful probe/install; covers the
+			# instantiation-failure log path without leaking the content.
+			main_screen.queue_free()
+			main_screen = null
 		a2g_pane = null
 		_tab_bar = null
 		_tab_panes = []
@@ -332,17 +329,58 @@ func _exit_tree() -> void:
 		_a2g_button = null
 		_a2g_dock = null
 		gallery = null
+	else:
+		# Undock first — main_screen is freed below, the dock shell with it.
+		if _panel_docked:
+			if _a2g_dock_shell != null and has_method(&"remove_dock"):
+				call("remove_dock", _a2g_dock_shell)
+			elif _a2g_dock_shell == null and has_method(&"remove_control_from_docks"):
+				call("remove_control_from_docks", main_screen)
+		if _a2g_dock_shell != null:
+			_a2g_dock_shell.queue_free()
+			_a2g_dock_shell = null
+		if _a2g_placeholder != null:
+			_a2g_placeholder.queue_free()
+			_a2g_placeholder = null
+		# The children go with the plugin; the panes live in the main screen.
+		if main_screen:
+			main_screen.queue_free()
+			main_screen = null
+			a2g_pane = null
+			_tab_bar = null
+			_tab_panes = []
+			_provider_panes = {}
+			_a2g_button = null
+			_a2g_dock = null
+			gallery = null
+	# The shared settings dialog lives on the editor's base control —
+	# it outlives the plugin's own children unless freed here.
+	if settings_dialog != null:
+		settings_dialog.queue_free()
+		settings_dialog = null
 	log_info("Plugin exited")
 
 
-# Main screen tab. _has_main_screen() is deprecated in Godot 4.8 in favor of an
-# EditorDock in DOCK_SLOT_MAIN_SCREEN, but it still works and is the only
-# option on Godot 4.0-4.7.
+## Whether this editor really exposes the native main-screen EditorDock
+## surface. The result is cached because the engine can ask early and the
+## probe instantiates a throwaway dock as part of feature detection.
+func native_main_dock() -> bool:
+	if _native_main_dock == null:
+		_native_main_dock = A2GCompat.native_main_dock_supported()
+	return bool(_native_main_dock)
+
+
+# Main screen tab. Godot 4.8's native surface is an EditorDock living in
+# DOCK_SLOT_MAIN_SCREEN; Godot 4.4-4.7 keep the deprecated main-screen API.
 func _has_main_screen() -> bool:
-	return true
+	return not native_main_dock()
 
 
 func _make_visible(visible: bool) -> void:
+	# Native docks own their visibility through the dock manager — there is
+	# no legacy A2G screen entry to mirror this call onto.
+	if native_main_dock():
+		return
 	# Docked: the "A2G" screen entry shows a placeholder instead of an
 	# empty surface — the panel lives in a dock until it docks back.
 	if _panel_docked:
@@ -407,17 +445,19 @@ func init_gallery() -> void:
 	_a2g_button.tooltip_text = "Assets2Godot — organize indexed and project assets."
 	_a2g_button.toggled.connect(_on_a2g_toggled)
 	header.add_child(_a2g_button)
-	# Last control, far right: detaches the whole panel into a native
-	# editor dock — the dock's own ⋮ menu then carries Dock Position,
-	# Make Floating and Close like every other dock.
-	_dock_button = Button.new()
-	_dock_button.name = "A2GDockToggle"
-	_dock_button.theme_type_variation = "FlatButton"
-	_dock_button.toggle_mode = true
-	_dock_button.tooltip_text = "Dock the A2G panel into the editor — position, floating and close come from the dock's own ⋮ menu."
-	_dock_button.toggled.connect(func(on): set_panel_mode(
-		PanelMode.DOCKED if on else PanelMode.EMBEDDED))
-	header.add_child(_dock_button)
+	# Last control, far right on legacy versions: detaches the whole panel
+	# into an editor dock — the dock's own ⋮ menu then carries Dock Position,
+	# Make Floating and Close like every other dock. The native 4.8 surface
+	# is already dock-manager-owned and offers no legacy mode toggle.
+	if not native_main_dock():
+		_dock_button = Button.new()
+		_dock_button.name = "A2GDockToggle"
+		_dock_button.theme_type_variation = "FlatButton"
+		_dock_button.toggle_mode = true
+		_dock_button.tooltip_text = "Dock the A2G panel into the editor — position, floating and close come from the dock's own ⋮ menu."
+		_dock_button.toggled.connect(func(on): set_panel_mode(
+			PanelMode.DOCKED if on else PanelMode.EMBEDDED))
+		header.add_child(_dock_button)
 
 	# The pane stack: every child fills the content area, exactly one
 	# visible at a time.
@@ -508,8 +548,16 @@ func init_gallery() -> void:
 		var pane: Control = provider_panes.get(pd.get("key", ""))
 		if pane != null:
 			_add_tab_pane(panes, pane, str(pd.get("key")))
-	main_screen.hide()
-	EditorInterface.get_editor_main_screen().add_child(main_screen)
+	if native_main_dock():
+		# EditorDock is a MarginContainer: its content participates through
+		# size flags, not full-rect offsets that fight the container layout.
+		main_screen.visible = true
+		main_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		main_screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_install_native_dock()
+	else:
+		main_screen.hide()
+		EditorInterface.get_editor_main_screen().add_child(main_screen)
 	# The A2G toggle on the right carries the FileSystem dock's own icon,
 	# reading "opens the file organization panel" rather than a logo mark.
 	for icon_name in [&"Filesystem", &"Folder"]:
@@ -524,11 +572,12 @@ func init_gallery() -> void:
 	_a2g_button.add_theme_color_override("font_hover_pressed_color", accent)
 	# The dock toggle borrows the editor's own dock glyph (4.7's
 	# EditorDock icon; DistractionFree/GuiTab as older fallbacks).
-	for dock_icon in [&"EditorDock", &"DistractionFree", &"GuiTab"]:
-		var dic := main_screen.get_theme_icon(dock_icon, "EditorIcons")
-		if dic:
-			_dock_button.icon = dic
-			break
+	if _dock_button != null:
+		for dock_icon in [&"EditorDock", &"DistractionFree", &"GuiTab"]:
+			var dic := main_screen.get_theme_icon(dock_icon, "EditorIcons")
+			if dic:
+				_dock_button.icon = dic
+				break
 	# A provider switched off in the settings menu starts hidden — the
 	# first visible tab is the startup selection, not hardcoded tab 0.
 	var first := _first_enabled_tab()
@@ -804,6 +853,52 @@ func _on_a2g_toggled(pressed: bool) -> void:
 
 # MARK: panel docking — the whole A2G surface as a native editor dock
 
+## Installs the 4.8-native shell around the fully built content. The shell
+## is the only EditorDock in this mode: there is no legacy placeholder, no
+## dock toggle and no second main-screen control for the same surface.
+func _install_native_dock() -> void:
+	if _a2g_dock_shell != null or main_screen == null:
+		return
+	var shell = ClassDB.instantiate("EditorDock")
+	if shell == null:
+		# Feature probing already covers this; keep a log instead of trying
+		# to resurrect a legacy screen the engine may never have registered.
+		log_error("EditorDock feature probe passed but instantiation failed")
+		return
+	shell.name = _get_plugin_name()
+	shell.set("title", _get_plugin_name())
+	shell.set("layout_key", "assets2godot")
+	shell.set("global", true)
+	shell.set("closable", true)
+	shell.set("allow_switch_screen", false)
+	shell.set("available_layouts", A2GCompat.dock_layouts_native_main())
+	# A pre-4.8 Docked setting only seeds the first native layout. The
+	# editor's own layout persistence takes over from there.
+	shell.set("default_slot", A2GCompat.dock_slot_bottom() \
+		if panel_mode() == PanelMode.DOCKED else A2GCompat.dock_slot_main_screen())
+	shell.set("force_show_icon", false)
+	var icon := _get_plugin_icon()
+	if icon != null:
+		shell.set("dock_icon", icon)
+	shell.add_child(main_screen)
+	_a2g_dock_shell = shell
+	call("add_dock", shell)
+	if main_screen.has_signal(&"theme_changed") \
+			and not main_screen.is_connected(&"theme_changed", _refresh_native_dock_icon):
+		main_screen.connect(&"theme_changed", _refresh_native_dock_icon)
+
+
+## EditorDock does not re-resolve a script-provided texture on editor theme
+## or scale changes by itself. The content control is inside the theme chain,
+## so its theme change is the reliable refresh point.
+func _refresh_native_dock_icon() -> void:
+	if not native_main_dock() or _a2g_dock_shell == null:
+		return
+	var icon := _get_plugin_icon()
+	if icon != null:
+		_a2g_dock_shell.set("dock_icon", icon)
+
+
 ## The assets2godot/panel_mode setting: 0 = embedded main screen, 1 =
 ## a docked EditorDock whose own ⋮ menu (Dock Position / Make Floating
 ## / Close) the editor provides like for every other dock.
@@ -817,6 +912,10 @@ func panel_mode() -> int:
 ## The header's dock toggle and the settings share this entry — the
 ## setting persists, the reparent applies immediately.
 func set_panel_mode(mode: int) -> void:
+	# The legacy mode switch does not exist on the native surface: position
+	# and visibility belong to the editor's dock manager there.
+	if native_main_dock():
+		return
 	var es := EditorInterface.get_editor_settings()
 	if es:
 		es.set_setting(SETTING_A2G_PANEL_MODE, mode)
@@ -832,18 +931,18 @@ func set_panel_mode(mode: int) -> void:
 ## [param switch_to_3d] leaves the now-empty A2G screen for the 3D
 ## view (where the preview scene lives); false on startup restore.
 func _undock_panel(switch_to_3d := true) -> void:
-	if _panel_docked or main_screen == null:
+	if native_main_dock() or _panel_docked or main_screen == null:
 		return
 	_panel_docked = true
 	if ClassDB.class_exists("EditorDock") and has_method(&"add_dock"):
 		_a2g_dock_shell = ClassDB.instantiate("EditorDock")
 		_a2g_dock_shell.set("title", "A2G")
 		_a2g_dock_shell.set("layout_key", "assets2godot")
-		# DOCK_SLOT_BOTTOM (8) — the bottom panel strip sharing tabs
+		# DOCK_SLOT_BOTTOM — the bottom panel strip sharing tabs
 		# with Output/Debugger. Applies only without stored layout;
 		# the dock's ⋮ menu moves it afterwards.
-		_a2g_dock_shell.set("default_slot", 8)
-		_a2g_dock_shell.set("available_layouts", 7)  # DOCK_LAYOUT_ALL
+		_a2g_dock_shell.set("default_slot", A2GCompat.dock_slot_bottom())
+		_a2g_dock_shell.set("available_layouts", A2GCompat.dock_layouts_legacy_dock())
 		_a2g_dock_shell.set("global", true)
 		_a2g_dock_shell.set("closable", true)
 		var icon := _get_plugin_icon()
@@ -875,7 +974,7 @@ func _undock_panel(switch_to_3d := true) -> void:
 ## Back to the main screen — the dock shell is discarded; docking again
 ## rebuilds it (last position comes from the editor's layout, not us).
 func _redock_panel() -> void:
-	if not _panel_docked or main_screen == null:
+	if native_main_dock() or not _panel_docked or main_screen == null:
 		return
 	_panel_docked = false
 	if _a2g_dock_shell != null:
@@ -1007,6 +1106,13 @@ func _install_drop_overlays() -> void:
 ## names a Sources-tree row to select ("scene" once the Assets tab is
 ## folded in — ignored until then).
 func open_a2g(section := "") -> void:
+	if native_main_dock():
+		if EditorInterface.has_method("get_dock_by_name"):
+			var dock = EditorInterface.call("get_dock_by_name", _get_plugin_name())
+			if dock != null and dock.has_method("make_visible"):
+				dock.call("make_visible")
+	else:
+		EditorInterface.set_main_screen_editor(_get_plugin_name())
 	if _a2g_button != null:
 		_a2g_button.button_pressed = true
 	if not section.is_empty() and _a2g_dock != null:
@@ -1190,6 +1296,9 @@ func load_settings() -> void:
 		# actual mode mismatch keeps the settings_changed echo out.
 		if (want == PanelMode.DOCKED) != _panel_docked:
 			set_panel_mode(want)
+	# Theme/editor-scale changes reach settings_changed too; the dock icon
+	# is a rendered texture and must be re-rendered at the new scale.
+	_refresh_native_dock_icon()
 	# _sync_preview() is already a no-op when the live state matches —
 	# it self-filters the settings_changed echo set_preview_scene made.
 	_sync_preview()

@@ -77,9 +77,16 @@ func setup(new_plugin: EditorPlugin) -> void:
 		_prov_checks[key] = check
 
 	_section("Assets to Godot panel", "The A2G panel itself — where it lives and how its tabs look.\nSaved in your editor settings. Also in Editor Settings → assets2godot.")
-	_a2g_panel = _options(["Embedded (main screen)", "Docked"])
-	_a2g_panel.item_selected.connect(func(i): plugin.set_panel_mode(i))
-	_row("Assets to Godot panel", _a2g_panel, "Where the A2G panel opens.\nEmbedded keeps it inside its own main screen; Docked moves it into a native editor dock — the dock's ⋮ menu then offers dock position, floating and close, and the header button toggles the same setting.")
+	if plugin.native_main_dock():
+		var native_hint := Label.new()
+		native_hint.name = "A2GPanelNativeHint"
+		native_hint.text = "Native editor dock"
+		native_hint.mouse_filter = Control.MOUSE_FILTER_PASS
+		_row("Assets to Godot panel", native_hint, "Godot 4.8 manages A2G as a native editor dock.\nUse the dock's ⋮ menu for position, floating and close; there is no Embedded/Docked compatibility mode on this version.")
+	else:
+		_a2g_panel = _options(["Embedded (main screen)", "Docked"])
+		_a2g_panel.item_selected.connect(func(i): plugin.set_panel_mode(i))
+		_row("Assets to Godot panel", _a2g_panel, "Where the A2G panel opens.\nEmbedded keeps it inside its own main screen; Docked moves it into a native editor dock — the dock's ⋮ menu then offers dock position, floating and close, and the header button toggles the same setting.")
 	_a2g_tablogos = CheckBox.new()
 	_a2g_tablogos.text = "Show provider logos in the main tabs"
 	_a2g_tablogos.toggled.connect(plugin.set_tab_logos)
@@ -229,7 +236,8 @@ func _load() -> void:
 	_a2g_thumb.select(maxi(0, [128, 256, 512].find(_es("assets2godot/thumb_size", 256))))
 	_a2g_cap.select(maxi(0, [50, 150, 300, 600, 1000].find(_es("assets2godot/scene_resource_cap", 300))))
 	_a2g_files.button_pressed = bool(_es("assets2godot/show_all_files", false))
-	_a2g_panel.select(clampi(plugin.panel_mode(), 0, 1))
+	if _a2g_panel != null:
+		_a2g_panel.select(clampi(plugin.panel_mode(), 0, 1))
 	_a2g_tablogos.button_pressed = plugin.tab_logos_enabled()
 	for key in _prov_checks:
 		_prov_checks[key].set_pressed_no_signal(plugin.provider_enabled(key))

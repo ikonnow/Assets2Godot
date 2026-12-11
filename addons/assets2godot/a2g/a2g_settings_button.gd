@@ -205,11 +205,13 @@ func _fill_menu() -> void:
 	_menu.set_item_tooltip(-1, "Show each provider's logo in its main tab — off keeps tabs text-only.")
 	# The header's dock toggle as a menu check — same setting, same
 	# immediate reparent; EditorDock is the icon the header button uses
-	# (GuiTabUnfloat doesn't exist in the editor's icon set).
-	_menu.add_icon_check_item(get_theme_icon("EditorDock", "EditorIcons"),
-		"Docked panel", Item.PANEL_DOCKED)
-	_menu.set_item_checked(-1, plugin.panel_mode() == plugin.PanelMode.DOCKED)
-	_menu.set_item_tooltip(-1, "Dock the A2G panel natively — position and close then come from the dock's ⋮ menu.")
+	# (GuiTabUnfloat doesn't exist in the editor's icon set). Native 4.8
+	# docks are already dock-manager-owned, so the legacy mode is not offered.
+	if not plugin.native_main_dock():
+		_menu.add_icon_check_item(get_theme_icon("EditorDock", "EditorIcons"),
+			"Docked panel", Item.PANEL_DOCKED)
+		_menu.set_item_checked(-1, plugin.panel_mode() == plugin.PanelMode.DOCKED)
+		_menu.set_item_tooltip(-1, "Dock the A2G panel natively — position and close then come from the dock's ⋮ menu.")
 	_menu.add_icon_check_item(get_theme_icon("WorldEnvironment", "EditorIcons"),
 		"Preview stage in edited scene", Item.PREVIEW_SCENE)
 	_menu.set_item_checked(-1, plugin.preview_scene_enabled())
