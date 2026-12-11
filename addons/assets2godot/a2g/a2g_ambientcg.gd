@@ -17,6 +17,7 @@ extends PanelContainer
 const Icons = preload("res://addons/assets2godot/ui/icons.gd")
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const AcgApi = preload("res://addons/assets2godot/a2g/ambientcg_api.gd")
+const A2GFuzzy = preload("res://addons/assets2godot/a2g/a2g_fuzzy.gd")
 const Conversions = preload("res://addons/assets2godot/conversions.gd")
 const StreamedImports = preload("res://addons/assets2godot/a2g/a2g_streamed_imports.gd")
 const AcgMenuButton = preload("res://addons/assets2godot/a2g/a2g_acg_menu_button.gd")
@@ -533,15 +534,26 @@ func _rebuild() -> void:
 	_thumb_queue.clear()
 	var text := _search.text
 	var downloaded := _downloaded_slugs()
-	var shown := 0
-	var matched := 0
+	# Downloaded filtering comes first; the exact/fuzzy helper ranks only
+	# the rows that are really eligible in this view. Type/category are
+	# already server-side facets of _assets for this provider.
+	var candidate_assets := []
+	var candidate_texts := []
 	for a in _assets:
 		var slug := str(a.get("slug", ""))
-		if not AcgApi.matches(a, text):
-			continue
 		if _dl_only and not downloaded.has(slug):
 			continue
-		matched += 1
+		candidate_assets.append(a)
+		candidate_texts.append(AcgApi.match_text(a))
+	var filter := A2GFuzzy.filter_indices(candidate_texts, text)
+	var ordered := []
+	for index in filter.get("indices", []):
+		ordered.append(candidate_assets[int(index)])
+	var fuzzy_count := int(filter.get("fuzzy_count", 0))
+	var shown := 0
+	var matched := ordered.size()
+	for a in ordered:
+		var slug := str(a.get("slug", ""))
 		if shown >= PAGE_MAX:
 			continue
 		shown += 1
@@ -564,13 +576,14 @@ func _rebuild() -> void:
 	# The Retry only matters while the catalog itself is missing.
 	_retry.visible = _assets.is_empty()
 	var total := _assets.size()
+	var fuzzy_suffix := " + %d fuzzy" % fuzzy_count if fuzzy_count > 0 else ""
 	if total == 0:
 		_status.text = "ambientCG unreachable — offline or fetch failed." if catalog_state == 2 \
 			else "Nothing loaded yet."
 	elif shown < matched:
-		_status.text = "Showing %d of %d matches (%d loaded)" % [shown, matched, total]
+		_status.text = "Showing %d of %d matches (%d loaded)%s" % [shown, matched, total, fuzzy_suffix]
 	elif text.strip_edges() != "":
-		_status.text = "%d matches of %d" % [matched, total]
+		_status.text = "%d matches of %d%s" % [matched, total, fuzzy_suffix]
 	else:
 		_status.text = "%d assets" % total
 	if not _pages.is_empty():

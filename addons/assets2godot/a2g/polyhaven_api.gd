@@ -139,12 +139,9 @@ static func parse_assets(raw: Variant) -> Array:
 	return out
 
 
-## Free-text match against name, slug, categories, tags and authors —
-## the details popup's author link searches through this too.
-static func matches(asset: Dictionary, text: String) -> bool:
-	var t := text.strip_edges().to_lower()
-	if t.is_empty():
-		return true
+## The exact free-text corpus used by the catalog filter — one joined
+## string keeps the historical cross-field substring behavior intact.
+static func match_text(asset: Dictionary) -> String:
 	var hay := PackedStringArray([str(asset.get("name", "")), str(asset.get("slug", ""))])
 	for v in asset.get("categories", []):
 		hay.append(str(v))
@@ -152,7 +149,16 @@ static func matches(asset: Dictionary, text: String) -> bool:
 		hay.append(str(v))
 	for v in asset.get("authors", {}):
 		hay.append(str(v))
-	return " ".join(hay).to_lower().contains(t)
+	return " ".join(hay)
+
+
+## Free-text match against name, slug, categories, tags and authors —
+## the details popup's author link searches through this too.
+static func matches(asset: Dictionary, text: String) -> bool:
+	var t := text.strip_edges().to_lower()
+	if t.is_empty():
+		return true
+	return match_text(asset).to_lower().contains(t)
 
 
 ## Site sorts: "hot" (downloads desc, name tiebreak), "latest"

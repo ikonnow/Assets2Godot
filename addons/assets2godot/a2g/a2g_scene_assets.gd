@@ -9,6 +9,7 @@ const Icons = preload("res://addons/assets2godot/ui/icons.gd")
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const A2GThumbs = preload("res://addons/assets2godot/a2g/a2g_thumbs.gd")
 const A2GDetails = preload("res://addons/assets2godot/a2g/a2g_details.gd")
+const A2GFuzzy = preload("res://addons/assets2godot/a2g/a2g_fuzzy.gd")
 const A2GImportDialog = preload("res://addons/assets2godot/a2g/a2g_import_dialog.gd")
 
 const DEFAULT_MAX_SCENE_RESOURCES := 300
@@ -250,10 +251,14 @@ func _rebuild() -> void:
 	var src_sel := _sel(_source, "All")
 	var type_sel := _sel(_type, "All")
 	var fmt_sel := _sel(_format, "All")
-	var q := _search.text.to_lower()
 	var list := _assets.duplicate()
 	list.sort_custom(_sort_cmp.bind(_sel(_sort, "Name")))
-	var shown := 0
+	# Type/source/format/show-files are structural filters and come first;
+	# exact-first fuzzy ordering applies only to the rows they leave. The
+	# newline keeps the historical name-or-path corpus without inventing
+	# cross-field matches at the boundary.
+	var candidate_assets := []
+	var candidate_texts := []
 	for a in list:
 		if src_sel != "All" and a["source"] != src_sel.to_lower():
 			continue
@@ -263,8 +268,12 @@ func _rebuild() -> void:
 			continue
 		if fmt_sel != "All" and a["ext"] not in FORMAT_EXTS.get(fmt_sel, []):
 			continue
-		if q != "" and not (str(a["name"]).to_lower().contains(q) or str(a["path"]).to_lower().contains(q)):
-			continue
+		candidate_assets.append(a)
+		candidate_texts.append("%s\n%s" % [str(a["name"]), str(a["path"])])
+	var filter := A2GFuzzy.filter_indices(candidate_texts, _search.text)
+	var shown := 0
+	for index in filter.get("indices", []):
+		var a: Dictionary = candidate_assets[int(index)]
 		var payload := {"name": a["name"], "path": a["path"], "kind": a["kind"],
 			"source": a["source"], "type": a["type"], "ext": a["ext"],
 			"res": a["res"], "node": a.get("node")}

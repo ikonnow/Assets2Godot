@@ -101,10 +101,9 @@ static func fuzzy_search_supported() -> bool:
 	if not _class_has_property("FuzzySearchMatch", "original_index"):
 		return false
 	var probe = ClassDB.instantiate("FuzzySearch")
-	if probe == null:
-		return false
-	probe.free()
-	return true
+	# FuzzySearch is RefCounted — no manual free(); the local reference is
+	# enough to prove instantiation and releases itself at return.
+	return probe != null
 
 
 ## Whether the project exposes the 4.8 contact-shadow renderer switch.
