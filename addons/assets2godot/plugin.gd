@@ -61,6 +61,7 @@ const ISSUES_URL = "https://github.com/ikonnow/Assets2Godot/issues"
 
 const GalleryScene = preload("res://addons/assets2godot/ui/gallery/gallery.tscn")
 const A2GCompat = preload("res://addons/assets2godot/a2g/a2g_compat.gd")
+const A2GStreamedImports = preload("res://addons/assets2godot/a2g/a2g_streamed_imports.gd")
 const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const A2GDock = preload("res://addons/assets2godot/a2g/a2g_dock.gd")
 const A2GBrowser = preload("res://addons/assets2godot/a2g/a2g_browser.gd")
@@ -1203,6 +1204,29 @@ func set_uuid_names(new_uuid_names: String) -> void:
 	save_project_setting(SETTING_UUID_NAMES, uuid_names)
 
 
+## Streamed texture imports exist only when this editor build exposes the
+## experimental 4.8 importer. The two project settings below are deliberately
+## written only by explicit user action, not by registration or startup.
+func streamed_texture_import_supported() -> bool:
+	return A2GCompat.streamed_texture_import_supported()
+
+
+func texture_streaming_enabled() -> bool:
+	return bool(ProjectSettings.get_setting(A2GCompat.SETTING_TEXTURE_STREAMING, false))
+
+
+func set_texture_streaming_enabled(enabled: bool) -> void:
+	save_project_setting(A2GCompat.SETTING_TEXTURE_STREAMING, enabled)
+
+
+func streamed_texture_imports_enabled() -> bool:
+	return bool(ProjectSettings.get_setting(A2GStreamedImports.SETTING_STREAMED_TEXTURES, false))
+
+
+func set_streamed_texture_imports(enabled: bool) -> void:
+	save_project_setting(A2GStreamedImports.SETTING_STREAMED_TEXTURES, enabled)
+
+
 func set_resolution(new_resolution: String) -> void:
 	if new_resolution == resolution:
 		return
@@ -1219,6 +1243,7 @@ func init_settings() -> void:
 	add_project_setting(SETTING_RESOLUTION, RESOLUTION_AUTO, PROPERTY_HINT_ENUM,
 		",".join(RESOLUTIONS.map(func(r): return r[0] if r[0] else RESOLUTION_AUTO)))
 	add_project_setting(SETTING_UUID_NAMES, uuid_names, PROPERTY_HINT_ENUM, ",".join(UUID_NAMES.map(func(n): return n[0])))
+	add_project_setting(A2GStreamedImports.SETTING_STREAMED_TEXTURES, false)
 	add_editor_setting(SETTING_CLIENT_ENABLED, client_enabled)
 	add_editor_setting(SETTING_PORT, preferred_port, PROPERTY_HINT_ENUM, ",".join(ClientConnection.CLIENT_PORTS))
 	add_editor_setting(SETTING_LOG_LEVEL, log_level, PROPERTY_HINT_ENUM, ",".join(LogLevel.keys()))
