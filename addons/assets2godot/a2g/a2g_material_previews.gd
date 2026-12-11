@@ -114,7 +114,7 @@ func _on_inspector_property_edited(property: String) -> void:
 		# freshness hash on exactly that counter, so mark it ourselves before
 		# anybody re-requests the preview.
 		if ClassDB.class_has_method("EditorInterface", "set_object_edited"):
-			EditorInterface.set_object_edited(mat, true)
+			EditorInterface.call("set_object_edited", mat, true)
 		_note_material(mat)
 		return
 	# Nested material edits are reported against the node/mesh being
