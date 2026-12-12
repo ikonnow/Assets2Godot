@@ -209,11 +209,9 @@ func _fill_menu() -> void:
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
 	_menu.add_separator()
-	_menu.add_item(("Blendkit v%s" % plugin.get_addon_version()).to_upper(), Item.VERSION)
-	_menu.set_item_disabled(-1, true)
+	_menu.add_separator(("Blendkit v%s" % plugin.get_addon_version()).to_upper())
 	if plugin.connection.is_client_connected() and plugin.connection.connected_client_version:
-		_menu.add_item(("Blendkit Client v%s" % plugin.connection.connected_client_version).to_upper(), Item.CLIENT_VERSION)
-		_menu.set_item_disabled(-1, true)
+		_menu.add_separator(("Blendkit Client v%s" % plugin.connection.connected_client_version).to_upper())
 
 
 ## Who is logged in and the plan on top, then logging in or out.

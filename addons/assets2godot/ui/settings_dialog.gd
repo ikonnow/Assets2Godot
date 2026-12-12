@@ -539,7 +539,7 @@ func _settle_and_clamp() -> void:
 ## branding), wrapped around the theme's own default font.
 func _caps_label(text: String, tooltip: String) -> Label:
 	# The provider ⋮ menus' separator recipe: bold + letterspaced caps
-	# one step under the theme's body size, so the headings follow the
+	# two steps under the theme's body size, so the headings follow the
 	# editor scale — a hardcoded pixel size shrank relative to everything
 	# else on scaled displays.
 	var label := Label.new()
@@ -552,7 +552,7 @@ func _caps_label(text: String, tooltip: String) -> Label:
 	fv.spacing_glyph = 4
 	label.add_theme_font_override("font", fv)
 	label.add_theme_font_size_override("font_size",
-		label.get_theme_default_font_size() - 2)
+		label.get_theme_default_font_size() - 4)
 	return label
 
 
