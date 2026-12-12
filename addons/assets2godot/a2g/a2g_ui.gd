@@ -18,12 +18,12 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	sep_font.variation_embolden = 0.7
 	sep_font.spacing_glyph = 4
 	menu.add_theme_font_override(&"font_separator", sep_font)
-	# One step under the theme's body size — hardcoded pixels don't
+	# Two steps under the theme's body size — hardcoded pixels don't
 	# follow the editor scale, so the headings shrank relative to
 	# everything else on scaled displays; full body size reads too
 	# loud for caps. Bold + letterspacing carry the heading read.
 	menu.add_theme_font_size_override(&"font_separator_size",
-		menu.get_theme_default_font_size() - 2)
+		menu.get_theme_default_font_size() - 4)
 
 
 ## Center a details/dialog window in the editor window, not in the screen.
