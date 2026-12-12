@@ -23,7 +23,7 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	# everything else on scaled displays; full body size reads too
 	# loud for caps. Bold + letterspacing carry the heading read.
 	menu.add_theme_font_size_override(&"font_separator_size",
-		menu.get_theme_default_font_size() - 4)
+		menu.get_theme_default_font_size() - 3)
 	# The stock separator color is the body color at 35% alpha — at caps
 	# size the headings read as thin gray instead of bold. Lift them to
 	# the menu's own text strength; the small caps carry the hierarchy.
