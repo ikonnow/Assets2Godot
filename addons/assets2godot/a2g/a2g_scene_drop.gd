@@ -1237,6 +1237,15 @@ func _start_remote(data: Dictionary, kind: String, point: Vector3,
 		if _remote_payload_ready(dir):
 			_finish_remote()
 			return
+	# Everything past this point starts a download for a payload that
+	# isn't on disk yet — the opt-out gate lives here, after the
+	# already-downloaded fast path, so downloaded assets keep dropping
+	# unaffected. FileSystem-dock drops never consult the setting:
+	# dragging onto the dock IS the download gesture.
+	if not A2GUI.download_on_drop_enabled():
+		_reset_remote()
+		_show_status("auto-download on drop is off — download the asset first")
+		return
 	if _ghost != null:
 		_ghost_mat.set_shader_parameter("progress", 0.0)
 	_show_status("Fetching files…")

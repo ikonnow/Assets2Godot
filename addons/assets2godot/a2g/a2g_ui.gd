@@ -1075,6 +1075,27 @@ const PROVIDER_LOGOS := {
 	"ambientcg": {"path": "res://addons/assets2godot/logo/ambientcg-icon.svg", "mono": true},
 }
 
+## Editor setting behind the provider ⋮ menus' and the Settings dialog's
+## "Auto-download on drop" rows — one global switch mirrored everywhere.
+const SETTING_DL_ON_DROP := "assets2godot/download_on_drop"
+
+
+## Whether dropping a not-yet-downloaded remote asset on a scene surface
+## or inspector slot may start its download on the spot. Default ON —
+## that has always been the drop flow's design. FileSystem-dock drops
+## are exempt either way: dragging onto the dock IS the download gesture.
+static func download_on_drop_enabled() -> bool:
+	var es := EditorInterface.get_editor_settings()
+	if es and es.has_setting(SETTING_DL_ON_DROP):
+		return bool(es.get_setting(SETTING_DL_ON_DROP))
+	return true
+
+
+static func set_download_on_drop(on: bool) -> void:
+	var es := EditorInterface.get_editor_settings()
+	if es:
+		es.set_setting(SETTING_DL_ON_DROP, on)
+
 
 ## The provider's [param px]-pixel mark, or null for an unknown key.
 static func provider_icon(key: String, px := 16.0) -> Texture2D:

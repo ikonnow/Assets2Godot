@@ -53,7 +53,9 @@ PBR materials, textures, HDRIs) plus your own library:
   viewport: models place at the hit point behind a live ghost preview,
   materials and textures assign to the mesh under the cursor, HDRIs
   apply to the WorldEnvironment and terrain/decal map-sets land as
-  textured planes — every drop one undoable action. Dropping onto the
+  textured planes — every drop one undoable action. Cards that aren't
+  downloaded yet fetch themselves on drop; the provider tabs' ⋮ menus
+  (or Settings) can switch that auto-download off. Dropping onto the
   FileSystem dock downloads into the project instead.
 - Right-click any provider card for a compact **quick-download** tile
   (format picker + one-click download).
