@@ -69,8 +69,8 @@ favorites, batch ops — see [Roadmap](#roadmap)).
 
 ## Requirements
 
-- **Godot Engine 4** (4.4+; CI tests 4.4.1 and 4.7.x) — Windows, Linux,
-  macOS (x86_64, arm64)
+- **Godot Engine 4.4–4.8** — Windows, Linux, macOS (x86_64, arm64);
+  CI covers 4.4.1, 4.7.2 and 4.8.0 on Windows and Linux
 - **Recommended:** [Blender](https://www.blender.org/download/) for
   `.blend` assets and HDR/material conversion
 - `bk_client` ships inside the full release ZIP; the `*_nobin.zip`
@@ -83,10 +83,24 @@ Download the ZIP from
 [Releases](https://github.com/ikonnow/Assets2Godot/releases) or
 [itch.io](https://ikonnow.itch.io/assets2godot), extract into your
 project root, then **Project → Project Settings → Plugins → enable
-Assets2Godot**. The workspace appears in the editor's top bar next to
-**Asset Store**.
+Assets2Godot**. On Godot 4.8 the workspace is a native editor dock named
+**A2G** (the main-screen layout on a fresh install; move or close it like
+any other editor dock). On Godot 4.4–4.7 it appears in the editor's top bar
+next to **Asset Store**.
 
 Upgrading: delete `addons/assets2godot/`, then install the new version.
+
+### Godot 4.8 texture streaming
+
+Streamed texture imports are available on Godot 4.8 for freshly downloaded
+material maps, but stay off by default. They require both
+`rendering/textures/streaming/enabled` and
+`assets2godot/import/streamed_textures` in the same project; the A2G
+settings dialog exposes both switches when the editor supports them. Only
+fresh downloads inside the project are rewritten — existing projects,
+hand-edited imports and external libraries are never migrated. Streamed
+`.import` files require Godot 4.8 or newer, and changing texture streaming
+needs an editor restart.
 
 ## Building & development
 
