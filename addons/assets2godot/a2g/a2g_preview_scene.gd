@@ -458,7 +458,7 @@ func _style_headlines(vb: VBoxContainer) -> void:
 		l.add_theme_font_override(&"font", fv)
 	# One step under body size, scale-following — a hardcoded px value
 	# ignores the editor scale, full body size is too loud for caps.
-		l.add_theme_font_size_override(&"font_size", l.get_theme_default_font_size() - 4)
+		l.add_theme_font_size_override(&"font_size", l.get_theme_default_font_size() - 3)
 
 
 func _bind_slider(s: HSlider, val: Label, wr: WeakRef, prop: StringName) -> void:

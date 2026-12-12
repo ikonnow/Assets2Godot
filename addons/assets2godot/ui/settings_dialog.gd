@@ -106,9 +106,14 @@ func setup(new_plugin: EditorPlugin) -> void:
 	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if show_bottom:
 		vbox.add_child(bottom)
+		# Same rhythm as the column grids — the default box separation ran
+		# tighter, so the gap under the band's caps visibly differed from
+		# the sections above.
 		_stream_box = VBoxContainer.new()
+		_stream_box.add_theme_constant_override("separation", int(6 * edscale))
 		_stream_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_contact_box = VBoxContainer.new()
+		_contact_box.add_theme_constant_override("separation", int(6 * edscale))
 		_contact_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bottom.add_child(_stream_box)
 		bottom.add_child(_contact_box)
@@ -552,7 +557,7 @@ func _caps_label(text: String, tooltip: String) -> Label:
 	fv.spacing_glyph = 4
 	label.add_theme_font_override("font", fv)
 	label.add_theme_font_size_override("font_size",
-		label.get_theme_default_font_size() - 4)
+		label.get_theme_default_font_size() - 3)
 	return label
 
 
