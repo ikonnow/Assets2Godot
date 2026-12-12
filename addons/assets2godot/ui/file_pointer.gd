@@ -52,6 +52,8 @@ func _ready() -> void:
 	modulate.a = 0.0
 	for i in SETTLE_FRAMES:
 		await get_tree().process_frame
+	_scroll_selection_into_view()
+	await get_tree().process_frame
 	if not _locate():
 		queue_free()
 		return
@@ -85,8 +87,33 @@ func _set_logo_size(value: float) -> void:
 	queue_redraw()
 
 
-## Sets [member _target] to the selected file's label, in this window's
-## coordinates. False when the file isn't visibly selected.
+func _scroll_selection_into_view() -> void:
+	if not is_instance_valid(_dock):
+		return
+	for list: ItemList in _dock.find_children("*", "ItemList", true, false):
+		if not list.is_visible_in_tree():
+			continue
+		for idx in list.get_selected_items():
+			if str(list.get_item_metadata(idx)) != _path:
+				continue
+			var item_rect := list.get_item_rect(idx)
+			item_rect.position.y -= list.get_v_scroll_bar().value
+			if not Rect2(Vector2.ZERO, list.size).has_point(item_rect.get_center()):
+				list.ensure_current_is_visible()
+			return
+	for tree: Tree in _dock.find_children("*", "Tree", true, false):
+		if not tree.is_visible_in_tree():
+			continue
+		var item := tree.get_selected()
+		if item != null and str(item.get_metadata(0)) == _path:
+			var item_rect := tree.get_item_area_rect(item, 0)
+			if not Rect2(Vector2.ZERO, tree.size).has_point(item_rect.get_center()):
+				tree.scroll_to_item(item, true)
+			return
+
+
+## Sets [member _target] to the selected file's visible label, in this
+## window's coordinates. False when the file isn't visibly selected.
 func _locate() -> bool:
 	if not is_instance_valid(_dock) or not _dock.is_visible_in_tree():
 		return false
@@ -108,10 +135,12 @@ func _locate() -> bool:
 	if widget == null or widget.get_window() != get_window():
 		return false
 	var rect := widget.get_global_transform() * label
-	# Skip a file scrolled out of view.
-	if not widget.get_global_rect().has_point(rect.get_center()):
+	# Skip a file scrolled out of view; point at the visible part of a
+	# partially visible row.
+	var visible := widget.get_global_rect().intersection(rect)
+	if not visible.has_area():
 		return false
-	_target = rect.get_center() - get_global_position()
+	_target = visible.get_center() - get_global_position()
 	return true
 
 
