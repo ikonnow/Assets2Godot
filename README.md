@@ -23,13 +23,11 @@
   </p>
   <p>
     <img src="img/Assets2Godot_Polyhaven.jpg" width="844"
-      alt="Assets2Godot Polyhaven tab — provider tabs, filter row and CC0 asset cards in the Godot editor">
+      alt="Assets2Godot on Godot 4.8 — the native A2G main-screen dock browsing the live Polyhaven catalog: provider tabs, search, filters and CC0 asset cards">
   </p>
   <p>
-    <img src="img/Assets2Godot_ambientCG.jpg" width="418"
-      alt="Assets2Godot ambientCG tab — CC0 terrain assets in the Godot editor">
-    <img src="img/Assets2Godot_BlenderKit_docked.jpg" width="418"
-      alt="Assets2Godot BlendKit tab in docked panel mode">
+    <img src="img/Assets2Godot_details.jpg" width="844"
+      alt="Asset details popup — preview with material maps, author, license and metadata, download options with resolution and format picker">
   </p>
 </div>
 
