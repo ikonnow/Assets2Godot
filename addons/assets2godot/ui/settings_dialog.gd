@@ -6,6 +6,7 @@ extends AcceptDialog
 ## assets2godot/* — all visible in Project/Editor Settings too.
 
 const BlenderImport = preload("res://addons/assets2godot/blender_import.gd")
+const A2GUI = preload("res://addons/assets2godot/a2g/a2g_ui.gd")
 const AcgApi = preload("res://addons/assets2godot/a2g/ambientcg_api.gd")
 const AcgTerrain = preload("res://addons/assets2godot/a2g/a2g_terrain.gd")
 const BlenderImportDialog = preload("res://addons/assets2godot/ui/blender_import_dialog.gd")
@@ -15,6 +16,12 @@ const GalleryApi = preload("res://addons/assets2godot/ui/gallery/gallery_api.gd"
 var plugin: EditorPlugin
 
 var _grid: GridContainer
+# The active row target (left first) — _use_column() retargets _grid.
+var _columns: HBoxContainer
+var _grid_left: GridContainer
+var _grid_right: GridContainer
+var _stream_box: VBoxContainer
+var _contact_box: VBoxContainer
 var _download_dir: LineEdit
 var _download_dir_dialog: EditorFileDialog
 var _model_format: OptionButton
@@ -29,6 +36,7 @@ var _a2g_view: OptionButton
 var _a2g_thumb: OptionButton
 var _a2g_cap: OptionButton
 var _a2g_files: CheckBox
+var _dl_on_drop: CheckBox
 var _texture_streaming: CheckBox
 var _streamed_imports: CheckBox
 var _stream_warning: Label
@@ -59,13 +67,52 @@ const PROVIDER_DEFAULTS := [
 func setup(new_plugin: EditorPlugin) -> void:
 	plugin = new_plugin
 	title = "Assets to Godot Settings"
-	ok_button_text = "Close"
+	# No footer button — the window's own close control does it; hiding
+	# the OK button collapses the empty footer row with it.
+	get_ok_button().hide()
 	var edscale := EditorInterface.get_editor_scale()
-	_grid = GridContainer.new()
-	_grid.columns = 2
-	_grid.add_theme_constant_override("h_separation", int(12 * edscale))
-	_grid.add_theme_constant_override("v_separation", int(6 * edscale))
-	add_child(_grid)
+	# Two side-by-side label|control grids like the details popup's
+	# left/right panes — the single 30-row strip overflowed smaller
+	# screens — plus a full-width bottom strip for the experimental
+	# Godot 4.8 sections. _section/_row always add to whatever _grid
+	# points at; _use_column() retargets it, so the rows below read
+	# unchanged. The HBox fills the content width, so the outer column
+	# edges land flush with the dialog's symmetric content margins.
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", int(14 * edscale))
+	add_child(vbox)
+	_columns = HBoxContainer.new()
+	_columns.add_theme_constant_override("separation", int(28 * edscale))
+	_columns.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_child(_columns)
+	_grid_left = _make_column_grid(edscale)
+	_grid_right = _make_column_grid(edscale)
+	_columns.add_child(_grid_left)
+	_columns.add_child(_grid_right)
+	# The experimental Godot 4.8 sections sit side by side in a
+	# separated full-width bottom band. Their checkboxes are
+	# self-explaining, so the band drops the label|control grid —
+	# the warning prose autowraps across the full half width instead
+	# of starving in a narrow control column.
+	# On pre-4.8 editors both sections gate away — without the gate the
+	# separator and the empty band would linger as a stray line.
+	var show_bottom: bool = plugin.streamed_texture_import_supported() 		or plugin.contact_shadows_supported()
+	if show_bottom:
+		vbox.add_child(HSeparator.new())
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", int(28 * edscale))
+	bottom.alignment = BoxContainer.ALIGNMENT_BEGIN
+	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if show_bottom:
+		vbox.add_child(bottom)
+		_stream_box = VBoxContainer.new()
+		_stream_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_contact_box = VBoxContainer.new()
+		_contact_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bottom.add_child(_stream_box)
+		bottom.add_child(_contact_box)
+	_grid = _grid_left
 
 	_section("Providers", "Which provider tabs the panel shows.\nSaved in your editor settings — the A2G menu's check rows toggle the same settings.")
 	for p in plugin.PROVIDERS:
@@ -81,7 +128,8 @@ func setup(new_plugin: EditorPlugin) -> void:
 				else " Its catalog never fetches while off."])
 		_prov_checks[key] = check
 
-	_section("Assets to Godot panel", "The A2G panel itself — where it lives and how its tabs look.\nSaved in your editor settings. Also in Editor Settings → assets2godot.")
+	_use_column(_grid_right)
+	_section("Panel", "The A2G panel itself — where it lives and how its tabs look.\nSaved in your editor settings. Also in Editor Settings → assets2godot.")
 	if plugin.native_main_dock():
 		var native_hint := Label.new()
 		native_hint.name = "A2GPanelNativeHint"
@@ -97,8 +145,8 @@ func setup(new_plugin: EditorPlugin) -> void:
 	_a2g_tablogos.toggled.connect(plugin.set_tab_logos)
 	_row("Provider logos", _a2g_tablogos, "Marks BlendKit, Polyhaven and ambientCG tabs with their provider logo.\nOff keeps the tabs text-only like the editor's own — the A2G menu's 'Provider logos in tabs' toggles the same setting.")
 
-	_section("Assets to Godot download defaults", "Which option drag & drop, the quick-download tile and the details popup preselect for texture-bearing providers.\nProvider rows override the global default; 'Provider default' inherits it.\nAlso in Editor Settings → assets2godot.")
-	_tex_format = _options(["Auto (PNG when the asset has an opacity map)", "JPEG", "PNG"])
+	_section("Download defaults", "Which option drag & drop, the quick-download tile and the details popup preselect for texture-bearing providers.\nProvider rows override the global default; 'Provider default' inherits it.\nAlso in Editor Settings → assets2godot.")
+	_tex_format = _options(["Auto", "JPEG", "PNG"])
 	_tex_format.item_selected.connect(func(i): _set_es("assets2godot/texture_format", ["auto", "jpg", "png"][i]))
 	_row("Texture format", _tex_format, "Default map format for new texture downloads.\nAuto picks PNG when the asset ships an opacity map (alpha needs lossless edges) and JPEG otherwise — JPEG is ~3× smaller.\nPNG keeps mask edges lossless; JPEG still renders transparent through the alpha bake, just with softer/noisier cutout edges.")
 	for p in PROVIDER_DEFAULTS:
@@ -116,43 +164,60 @@ func setup(new_plugin: EditorPlugin) -> void:
 			"Resolution preselected for %s downloads — the provider tab's Resolution dropdown writes the same setting." % p["title"])
 		_res_rows[p["key"]] = res
 
+	_dl_on_drop = CheckBox.new()
+	_dl_on_drop.text = "Download a dropped asset automatically"
+	_dl_on_drop.toggled.connect(A2GUI.set_download_on_drop)
+	_row("Auto-download on drop", _dl_on_drop, "Dragging a not-yet-downloaded asset onto a scene surface or inspector material slot downloads it on the spot, then places or assigns it.
+Off makes the drop refuse instead — download the asset from its card first. Dragging onto the FileSystem dock always downloads: that gesture IS the download.
+The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings → assets2godot.")
+
 	if plugin.streamed_texture_import_supported():
-		_section("Texture streaming (Godot 4.8)", "Experimental texture streaming for newly downloaded material maps.
-These are project settings, shared through project.godot. Both switches must be on before A2G rewrites imports.")
+		_stream_box.add_child(_caps_label("Texture streaming (Godot 4.8)", "Experimental texture streaming for newly downloaded\nmaterial maps. These are project settings, shared through\nproject.godot. Both switches must be on before A2G\nrewrites imports."))
 		_texture_streaming = CheckBox.new()
 		_texture_streaming.name = "TextureStreamingEnabled"
 		_texture_streaming.text = "Enable Godot texture streaming"
 		_texture_streaming.toggled.connect(plugin.set_texture_streaming_enabled)
-		_row("Texture streaming", _texture_streaming, "Godot 4.8's experimental streamed-texture pipeline.
-Requires a renderer with streaming support and an editor restart; Compatibility renders it ineffective.")
+		_texture_streaming.tooltip_text = "Godot 4.8's experimental streamed-texture pipeline.\nRequires a renderer with streaming support and an editor\nrestart; Compatibility renders it ineffective."
+		_stream_box.add_child(_texture_streaming)
 		_streamed_imports = CheckBox.new()
 		_streamed_imports.name = "StreamedTextureImports"
 		_streamed_imports.text = "Import downloaded material maps as streamed textures"
 		_streamed_imports.toggled.connect(plugin.set_streamed_texture_imports)
-		_row("Streamed A2G imports", _streamed_imports, "When both switches are on, fresh in-project downloads in material texture folders are rewritten before their first scan.
-The resulting .import files require Godot 4.8 or newer. Existing and hand-edited imports are left untouched.")
+		_streamed_imports.tooltip_text = "When both switches are on, fresh in-project downloads in\nmaterial texture folders are rewritten before their first scan.\nThe resulting .import files require Godot 4.8 or newer.\nExisting and hand-edited imports are left untouched."
+		_stream_box.add_child(_streamed_imports)
 		_stream_warning = Label.new()
 		_stream_warning.name = "TextureStreamingWarning"
 		_stream_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_stream_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+		_stream_warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# Width floor for the first measure pass: autowrap at a
+		# not-yet-distributed width otherwise explodes the window's
+		# initial minimum height into a multi-screen popup.
+		_stream_warning.custom_minimum_size.x = 300 * edscale
 		_stream_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 		_stream_warning.text = _texture_streaming_warning()
-		_row("Streaming warning", _stream_warning, _stream_warning.text)
+		_stream_box.add_child(_stream_warning)
 
 	if plugin.contact_shadows_supported():
-		_section("Contact shadows (Godot 4.8)", "Forward+ contact-shadow rendering.\nThis is a project setting, shared through project.godot; enabling it never edits the open scene or its lights.")
+		_contact_box.add_child(_caps_label("Contact shadows (Godot 4.8)", "Forward+ contact-shadow rendering.\nThis is a project setting, shared through project.godot; enabling it never edits the open scene or its lights."))
 		_contact_shadows = CheckBox.new()
 		_contact_shadows.name = "ContactShadowsEnabled"
 		_contact_shadows.text = "Enable contact shadows"
 		_contact_shadows.toggled.connect(plugin.set_contact_shadows_enabled)
-		_row("Contact shadows", _contact_shadows, "Sharper contact detail for DirectionalLight3D shadows in Forward+.\nCosts the normal/roughness prepass on the GPU; other lights and renderers are unaffected.")
+		_contact_shadows.tooltip_text = "Sharper contact detail for DirectionalLight3D shadows in\nForward+. Costs the normal/roughness prepass on the GPU;\nother lights and renderers are unaffected."
+		_contact_box.add_child(_contact_shadows)
 		_contact_warning = Label.new()
 		_contact_warning.name = "ContactShadowsWarning"
 		_contact_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_contact_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+		_contact_warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# Width floor for the first measure pass: autowrap at a
+		# not-yet-distributed width otherwise explodes the window's
+		# initial minimum height into a multi-screen popup.
+		_contact_warning.custom_minimum_size.x = 300 * edscale
 		_contact_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 		_contact_warning.text = _contact_shadow_warning()
-		_row("Contact-shadow warning", _contact_warning, _contact_warning.text)
+		_contact_box.add_child(_contact_warning)
 
 	_player_path = LineEdit.new()
 	_player_path.text_submitted.connect(func(_t): _apply_player_path())
@@ -177,6 +242,7 @@ The resulting .import files require Godot 4.8 or newer. Existing and hand-edited
 		_apply_player_path())
 	add_child(_player_dialog)
 
+	_use_column(_grid_left)
 	_section("Tools", "External helpers optional features integrate with.\nSaved in your editor settings.")
 	_row("Substance Player", player_row, "Substance 3D Player location for ambientCG .sbsar assets.\nEmpty = auto-detect Creative Cloud / legacy installs (shown as placeholder).\nThe details popup's 'Open in Substance Player' works through the file association either way.")
 	_player_path.tooltip_text = player_row.tooltip_text
@@ -192,7 +258,8 @@ The resulting .import files require Godot 4.8 or newer. Existing and hand-edited
 	_terrain_res.item_selected.connect(func(i): _set_es(AcgTerrain.SETTING_RES, int(_terrain_res.get_item_text(i))))
 	_row("Terrain grid", _terrain_res, "Vertex grid the heightmap decimates to for placed terrains — 257 keeps ~66k verts, higher costs memory for detail the heightmap may not have.")
 
-	_section("Assets to Godot Files", "The local file browser — how files list, how big thumbs render,\nhow much of the open scene it collects. Saved in your editor settings.\nAlso in Editor Settings → assets2godot.")
+	_use_column(_grid_right)
+	_section("Files", "The local file browser — how files list, how big thumbs render,\nhow much of the open scene it collects. Saved in your editor settings.\nAlso in Editor Settings → assets2godot.")
 	_a2g_view = _options(["Grid", "List"])
 	# The browser's own persistence key — a2g_browser reads/writes
 	# browser_display_mode; anything else would be a dead setting.
@@ -210,6 +277,7 @@ The resulting .import files require Godot 4.8 or newer. Existing and hand-edited
 	_row("Show all files", _a2g_files, "Initial state of the Assets tab's 'Show all files' checkbox —\ntext files, configs and scripts that have no visual preview.")
 
 
+	_use_column(_grid_left)
 	_section("BlendKit project", "The BlendKit gallery's own settings — saved in project.godot and\nshared with everyone working on this project. Also in Project Settings → Blendkit.")
 	_download_dir = LineEdit.new()
 	_download_dir.text_submitted.connect(func(_t): _apply_download_dir())
@@ -264,6 +332,7 @@ The resulting .import files require Godot 4.8 or newer. Existing and hand-edited
 	_blender_import_dialog.canceled.connect(popup_centered, CONNECT_DEFERRED)
 
 	about_to_popup.connect(_load)
+	about_to_popup.connect(_clamp_first_popup_size)
 	confirmed.connect(_apply_download_dir)
 
 
@@ -279,6 +348,7 @@ func _load() -> void:
 	_a2g_thumb.select(maxi(0, [128, 256, 512].find(_es("assets2godot/thumb_size", 256))))
 	_a2g_cap.select(maxi(0, [50, 150, 300, 600, 1000].find(_es("assets2godot/scene_resource_cap", 300))))
 	_a2g_files.button_pressed = bool(_es("assets2godot/show_all_files", false))
+	_dl_on_drop.set_pressed_no_signal(A2GUI.download_on_drop_enabled())
 	if _a2g_panel != null:
 		_a2g_panel.select(clampi(plugin.panel_mode(), 0, 1))
 	_a2g_tablogos.button_pressed = plugin.tab_logos_enabled()
@@ -293,11 +363,9 @@ func _load() -> void:
 		_texture_streaming.set_pressed_no_signal(plugin.texture_streaming_enabled())
 		_streamed_imports.set_pressed_no_signal(plugin.streamed_texture_imports_enabled())
 		_stream_warning.text = _texture_streaming_warning()
-		_stream_warning.tooltip_text = _stream_warning.text
 	if _contact_shadows != null:
 		_contact_shadows.set_pressed_no_signal(plugin.contact_shadows_enabled())
 		_contact_warning.text = _contact_shadow_warning()
-		_contact_warning.tooltip_text = _contact_warning.text
 	for p in PROVIDER_DEFAULTS:
 		var key := str(p["key"])
 		_fmt_rows[key].select(maxi(0, ["default", "auto", "jpg", "png"].find(
@@ -325,7 +393,7 @@ func _texture_streaming_warning() -> String:
 			caveat = "This project uses the Compatibility renderer, where texture streaming has no useful effect. "
 		"mobile":
 			caveat = "This project uses the Mobile renderer; texture streaming support and memory behavior are platform-dependent. "
-	return caveat + "Experimental — changing texture streaming needs an editor restart. Streamed .import files cannot be imported by Godot versions before 4.8, and both switches are required before A2G rewrites downloads."
+	return caveat + "Experimental — applies after an editor restart. Both switches must be on before A2G rewrites downloads; streamed .import files need Godot 4.8+."
 
 
 ## Contact shadows are a project-wide renderer switch, not a per-light
@@ -335,7 +403,7 @@ func _contact_shadow_warning() -> String:
 	var caveat := ""
 	if renderer != "" and renderer != "forward_plus":
 		caveat = "This project does not use the Forward+ renderer, so this switch is inactive here. "
-	return caveat + "Project-wide Forward+ setting: contact shadows sharpen the contact end of shadows cast by DirectionalLight3D nodes with Shadows enabled; other lights are unaffected. Enabling them also enables the normal/roughness prepass, which costs GPU time and memory. This writes only the project setting — no scene or light changes."
+	return caveat + "Project-wide Forward+ setting — sharpens DirectionalLight3D shadow contact ends at the GPU cost of the normal/roughness prepass. Writes only the project setting, never the scene."
 
 
 ## Reads/writes the assets2godot/* editor settings — these rows have no
@@ -431,25 +499,67 @@ func _spin(min_v: float, max_v: float, step: float, suffix: String) -> SpinBox:
 	return spin
 
 
+func _make_column_grid(edscale: float) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", int(12 * edscale))
+	grid.add_theme_constant_override("v_separation", int(6 * edscale))
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	return grid
+
+
+func _use_column(grid: GridContainer) -> void:
+	_grid = grid
+
+
+var _size_clamped := false
+## Autowrap/theme metrics only settle once the window has actually
+## rendered — the very first popup_centered() sizes against unstable
+## metrics and oversizes vertically (dead space under the columns),
+## and a window never re-shrinks on its own. Re-clamp after a few
+## rendered frames; later popups already compute against settled
+## metrics, so the correction is a no-op then.
+func _clamp_first_popup_size() -> void:
+	if _size_clamped:
+		return
+	_size_clamped = true
+	_settle_and_clamp()
+
+
+func _settle_and_clamp() -> void:
+	for i in 4:
+		await get_tree().process_frame
+	if is_inside_tree():
+		reset_size()
+
+
 ## Section headline: caps + emboldened + letter-spaced — the same
 ## FontVariation recipe the preview panel's headlines use (A2G
 ## branding), wrapped around the theme's own default font.
+func _caps_label(text: String, tooltip: String) -> Label:
+	# The provider ⋮ menus' separator recipe: bold + letterspaced caps
+	# one step under the theme's body size, so the headings follow the
+	# editor scale — a hardcoded pixel size shrank relative to everything
+	# else on scaled displays.
+	var label := Label.new()
+	label.text = text.to_upper()
+	label.tooltip_text = tooltip
+	label.mouse_filter = Control.MOUSE_FILTER_PASS
+	var fv := FontVariation.new()
+	fv.base_font = label.get_theme_default_font()
+	fv.variation_embolden = 0.7
+	fv.spacing_glyph = 4
+	label.add_theme_font_override("font", fv)
+	label.add_theme_font_size_override("font_size",
+		label.get_theme_default_font_size() - 2)
+	return label
+
+
 func _section(text: String, tooltip: String) -> void:
 	var edscale := EditorInterface.get_editor_scale()
 	for i in 2:
-		var label := Label.new()
-		if i == 0:
-			label.text = text.to_upper()
-			label.tooltip_text = tooltip
-			label.mouse_filter = Control.MOUSE_FILTER_PASS
-			var fv := FontVariation.new()
-			fv.base_font = label.get_theme_default_font()
-			fv.variation_embolden = 0.7
-			fv.spacing_glyph = 2
-			label.add_theme_font_override("font", fv)
-			# Fixed 13 like the preview panel's headlines — uniform
-			# caps size across every A2G surface.
-			label.add_theme_font_size_override("font_size", 13)
+		var label: Label = _caps_label(text, tooltip) if i == 0 else Label.new()
 		if _grid.get_child_count() > 0:
 			label.custom_minimum_size.y = 24 * edscale
 			label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
@@ -482,6 +592,10 @@ func _dialog_button() -> Button:
 
 func _options(items: Array) -> OptionButton:
 	var option := OptionButton.new()
+	# Without clipping the button's minimum width follows its longest
+	# item text — one verbose option ("Auto (PNG when the asset has an
+	# opacity map)") otherwise inflates the whole dialog's width.
+	option.clip_text = true
 	for item in items:
 		option.add_item(str(item))
 	return option
