@@ -24,6 +24,11 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	# loud for caps. Bold + letterspacing carry the heading read.
 	menu.add_theme_font_size_override(&"font_separator_size",
 		menu.get_theme_default_font_size() - 4)
+	# The stock separator color is the body color at 35% alpha — at caps
+	# size the headings read as thin gray instead of bold. Lift them to
+	# the menu's own text strength; the small caps carry the hierarchy.
+	menu.add_theme_color_override(&"font_separator_color",
+		menu.get_theme_color(&"font_color", &"PopupMenu"))
 
 
 ## Center a details/dialog window in the editor window, not in the screen.
