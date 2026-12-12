@@ -92,15 +92,17 @@ Upgrading: delete `addons/assets2godot/`, then install the new version.
 
 ### Godot 4.8 texture streaming
 
-Streamed texture imports are available on Godot 4.8 for freshly downloaded
-material maps, but stay off by default. They require both
+Godot 4.8's experimental texture streaming is available for freshly
+downloaded material maps, but stays off by default. It requires both
 `rendering/textures/streaming/enabled` and
 `assets2godot/import/streamed_textures` in the same project; the A2G
 settings dialog exposes both switches when the editor supports them. Only
 fresh downloads inside the project are rewritten — existing projects,
-hand-edited imports and external libraries are never migrated. Streamed
-`.import` files require Godot 4.8 or newer, and changing texture streaming
-needs an editor restart.
+hand-edited imports and external libraries are never migrated. Streaming
+only affects 3D rendering with the Forward+ or Mobile renderer — it has no
+effect with the Compatibility renderer, and the settings dialog warns about
+that. Streamed `.import` files require Godot 4.8 or newer, and changing
+texture streaming needs an editor restart.
 
 ## Building & development
 
