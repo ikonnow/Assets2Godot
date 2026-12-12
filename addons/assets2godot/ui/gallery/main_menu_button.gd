@@ -14,7 +14,7 @@ const SettingsDialog = preload("res://addons/assets2godot/ui/settings_dialog.gd"
 
 enum Item {
 	PROFILE, EMAIL, PLAN, LOGIN, SIGNUP, LOGOUT, LOGIN_STATUS, CANCEL_LOGIN, LOGIN_ERROR,
-	STATUS, ENABLE, RESTART, SETTINGS, WEBSITE, USER_GUIDE, SOURCES, ISSUES, VERSION, CLIENT_VERSION,
+	STATUS, ENABLE, RESTART, SETTINGS, AUTO_DL, WEBSITE, USER_GUIDE, SOURCES, ISSUES, VERSION, CLIENT_VERSION,
 }
 
 const USER_ICON_PATH = "res://addons/assets2godot/ui/icons/user.svg"
@@ -192,6 +192,9 @@ func _fill_menu() -> void:
 	_menu.set_item_checked(-1, plugin.client_enabled)
 	_menu.set_item_tooltip(-1, "The Blendkit Client searches and downloads assets.")
 	_menu.add_icon_item(get_theme_icon("Tools", "EditorIcons"), "Settings…", Item.SETTINGS)
+	_menu.add_check_item("Auto-download on drop", Item.AUTO_DL)
+	_menu.set_item_checked(-1, A2GUI.download_on_drop_enabled())
+	_menu.set_item_tooltip(-1, "Dragging a not-yet-downloaded asset onto a scene surface downloads it on the spot. Off makes the drop refuse — download from the card first. One global switch, mirrored in every provider menu and in Settings.")
 	if plugin.connection.state == ClientConnection.State.FAILED:
 		_menu.add_icon_item(get_theme_icon("Reload", "EditorIcons"), "Restart Client", Item.RESTART)
 	_menu.add_separator("ACCOUNT")
@@ -206,10 +209,10 @@ func _fill_menu() -> void:
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
 	_menu.add_separator()
-	_menu.add_item("Blendkit Plugin v%s" % plugin.get_addon_version(), Item.VERSION)
+	_menu.add_item(("Blendkit v%s" % plugin.get_addon_version()).to_upper(), Item.VERSION)
 	_menu.set_item_disabled(-1, true)
 	if plugin.connection.is_client_connected() and plugin.connection.connected_client_version:
-		_menu.add_item("Blendkit Client v%s" % plugin.connection.connected_client_version, Item.CLIENT_VERSION)
+		_menu.add_item(("Blendkit Client v%s" % plugin.connection.connected_client_version).to_upper(), Item.CLIENT_VERSION)
 		_menu.set_item_disabled(-1, true)
 
 
@@ -279,6 +282,8 @@ func _on_id_pressed(id: int) -> void:
 			plugin.set_client_enabled(not plugin.client_enabled)
 		Item.RESTART:
 			plugin.restart_client()
+		Item.AUTO_DL:
+			A2GUI.set_download_on_drop(not A2GUI.download_on_drop_enabled())
 		Item.SETTINGS:
 			_settings.popup_centered()
 		Item.WEBSITE:

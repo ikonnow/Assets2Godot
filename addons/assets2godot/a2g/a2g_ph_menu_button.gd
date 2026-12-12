@@ -19,7 +19,7 @@ const Icons = preload("res://addons/assets2godot/ui/icons.gd")
 enum Item {
 	CATALOG, RELOAD, TARGET, ACCOUNT, LICENSE, WEBSITE,
 	GALLERY, CONTRIBUTE, PATRON, LEARN, API, SERVICE_STATUS, SOURCES, ISSUES,
-	VERSION,
+	AUTO_DL, VERSION,
 }
 
 const PH_ICON_PATH = "res://addons/assets2godot/logo/polyhaven-icon.svg"
@@ -191,6 +191,9 @@ func _fill_menu() -> void:
 	_menu.add_icon_item(get_theme_icon("Folder", "EditorIcons"), "Download folder…", Item.TARGET)
 	var dir: String = polyhaven._target_dir() if polyhaven != null else ""
 	_menu.set_item_tooltip(-1, "%s\nClick to change." % dir)
+	_menu.add_check_item("Auto-download on drop", Item.AUTO_DL)
+	_menu.set_item_checked(-1, A2GUI.download_on_drop_enabled())
+	_menu.set_item_tooltip(-1, "Dragging a not-yet-downloaded asset onto a scene surface downloads it on the spot. Off makes the drop refuse — download from the card first. One global switch, mirrored in every provider menu and in Settings.")
 	_menu.add_separator("POLYHAVEN")
 	_menu.add_icon_item(_mono_icon(USER_ICON_PATH), "No account needed", Item.ACCOUNT)
 	_menu.set_item_disabled(-1, true)
@@ -217,7 +220,7 @@ func _fill_menu() -> void:
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
 	_menu.add_separator()
-	_menu.add_item("A2G Plugin v%s" % plugin.get_addon_version(), Item.VERSION)
+	_menu.add_item(("A2G v%s" % plugin.get_addon_version()).to_upper(), Item.VERSION)
 	_menu.set_item_disabled(-1, true)
 
 
@@ -229,6 +232,8 @@ func _on_id_pressed(id: int) -> void:
 		Item.TARGET:
 			if polyhaven != null:
 				polyhaven._pick_target()
+		Item.AUTO_DL:
+			A2GUI.set_download_on_drop(not A2GUI.download_on_drop_enabled())
 		Item.WEBSITE:
 			OS.shell_open(PH_URL)
 		Item.GALLERY:
