@@ -20,8 +20,19 @@ var _grid: GridContainer
 var _columns: HBoxContainer
 var _grid_left: GridContainer
 var _grid_right: GridContainer
+## Vertical whitespace ahead of a section's caps header — one value for
+## every section in the dialog, deliberately under the row pitch so the
+## grouping reads without wasting the small-screen budget.
+const SECTION_GAP := 7.0
+## Caps row height — a touch taller than the letterspaced line needs,
+## so a few px of breathing room open under the header. In-row height
+## is the fine-grained knob; a spacer row costs a full separation extra.
+const UNDER_CAPS_ROW := 29.0
+
 var _stream_box: VBoxContainer
 var _contact_box: VBoxContainer
+var _stream_help: Button
+var _contact_help: Button
 var _download_dir: LineEdit
 var _download_dir_dialog: EditorFileDialog
 var _model_format: OptionButton
@@ -177,7 +188,18 @@ Off makes the drop refuse instead — download the asset from its card first. Dr
 The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings → assets2godot.")
 
 	if plugin.streamed_texture_import_supported():
-		_stream_box.add_child(_caps_label("Texture streaming (Godot 4.8)", "Experimental texture streaming for newly downloaded\nmaterial maps. These are project settings, shared through\nproject.godot. Both switches must be on before A2G\nrewrites imports."))
+		_stream_warning = Label.new()
+		_stream_warning.name = "TextureStreamingWarning"
+		_stream_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_stream_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+		_stream_warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# Width floor for the first measure pass: autowrap at a
+		# not-yet-distributed width otherwise explodes the window's
+		# initial minimum height into a multi-screen popup.
+		_stream_warning.custom_minimum_size.x = 300 * edscale
+		_stream_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
+		_stream_warning.text = _texture_streaming_warning()
+		_stream_header("Texture streaming (Godot 4.8)", "Experimental texture streaming for newly downloaded\nmaterial maps. These are project settings, shared through\nproject.godot. Both switches must be on before A2G\nrewrites imports.", edscale)
 		_texture_streaming = CheckBox.new()
 		_texture_streaming.name = "TextureStreamingEnabled"
 		_texture_streaming.text = "Enable Godot texture streaming"
@@ -190,38 +212,24 @@ The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings �
 		_streamed_imports.toggled.connect(plugin.set_streamed_texture_imports)
 		_streamed_imports.tooltip_text = "When both switches are on, fresh in-project downloads in\nmaterial texture folders are rewritten before their first scan.\nThe resulting .import files require Godot 4.8 or newer.\nExisting and hand-edited imports are left untouched."
 		_stream_box.add_child(_streamed_imports)
-		_stream_warning = Label.new()
-		_stream_warning.name = "TextureStreamingWarning"
-		_stream_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_stream_warning.mouse_filter = Control.MOUSE_FILTER_PASS
-		_stream_warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# Width floor for the first measure pass: autowrap at a
-		# not-yet-distributed width otherwise explodes the window's
-		# initial minimum height into a multi-screen popup.
-		_stream_warning.custom_minimum_size.x = 300 * edscale
-		_stream_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
-		_stream_warning.text = _texture_streaming_warning()
 		_stream_box.add_child(_stream_warning)
 
 	if plugin.contact_shadows_supported():
-		_contact_box.add_child(_caps_label("Contact shadows (Godot 4.8)", "Forward+ contact-shadow rendering.\nThis is a project setting, shared through project.godot; enabling it never edits the open scene or its lights."))
+		_contact_warning = Label.new()
+		_contact_warning.name = "ContactShadowsWarning"
+		_contact_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_contact_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+		_contact_warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_contact_warning.custom_minimum_size.x = 300 * edscale
+		_contact_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
+		_contact_warning.text = _contact_shadow_warning()
+		_contact_header("Contact shadows (Godot 4.8)", "Forward+ contact-shadow rendering.\nThis is a project setting, shared through project.godot; enabling it never edits the open scene or its lights.", edscale)
 		_contact_shadows = CheckBox.new()
 		_contact_shadows.name = "ContactShadowsEnabled"
 		_contact_shadows.text = "Enable contact shadows"
 		_contact_shadows.toggled.connect(plugin.set_contact_shadows_enabled)
 		_contact_shadows.tooltip_text = "Sharper contact detail for DirectionalLight3D shadows in\nForward+. Costs the normal/roughness prepass on the GPU;\nother lights and renderers are unaffected."
 		_contact_box.add_child(_contact_shadows)
-		_contact_warning = Label.new()
-		_contact_warning.name = "ContactShadowsWarning"
-		_contact_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_contact_warning.mouse_filter = Control.MOUSE_FILTER_PASS
-		_contact_warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# Width floor for the first measure pass: autowrap at a
-		# not-yet-distributed width otherwise explodes the window's
-		# initial minimum height into a multi-screen popup.
-		_contact_warning.custom_minimum_size.x = 300 * edscale
-		_contact_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
-		_contact_warning.text = _contact_shadow_warning()
 		_contact_box.add_child(_contact_warning)
 
 	_player_path = LineEdit.new()
@@ -368,9 +376,11 @@ func _load() -> void:
 		_texture_streaming.set_pressed_no_signal(plugin.texture_streaming_enabled())
 		_streamed_imports.set_pressed_no_signal(plugin.streamed_texture_imports_enabled())
 		_stream_warning.text = _texture_streaming_warning()
+		_stream_help.tooltip_text = _stream_warning.text
 	if _contact_shadows != null:
 		_contact_shadows.set_pressed_no_signal(plugin.contact_shadows_enabled())
 		_contact_warning.text = _contact_shadow_warning()
+		_contact_help.tooltip_text = _contact_warning.text
 	for p in PROVIDER_DEFAULTS:
 		var key := str(p["key"])
 		_fmt_rows[key].select(maxi(0, ["default", "auto", "jpg", "png"].find(
@@ -542,6 +552,45 @@ func _settle_and_clamp() -> void:
 ## Section headline: caps + emboldened + letter-spaced — the same
 ## FontVariation recipe the preview panel's headlines use (A2G
 ## branding), wrapped around the theme's own default font.
+## Section header for the bottom band: caps + a small "?" toggle that
+## shows or hides the section's explainer. Collapsed — the default — the
+## prose still hovers on the button itself as a tooltip; expanded it
+## renders smaller under the rows. The band wastes no vertical budget
+## on text nobody reads twice.
+func _band_header(box: VBoxContainer, caps: String, caps_tooltip: String,
+		warning: Label, edscale: float) -> Button:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", int(6 * edscale))
+	row.add_child(_caps_label(caps, caps_tooltip))
+	var spring := Control.new()
+	spring.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spring)
+	var help := Button.new()
+	help.text = "?"
+	help.flat = true
+	help.focus_mode = Control.FOCUS_NONE
+	help.mouse_default_cursor_shape = Control.CURSOR_HELP
+	help.tooltip_text = warning.text
+	help.pressed.connect(func():
+		warning.visible = not warning.visible
+		help.text = "×" if warning.visible else "?")
+	row.add_child(help)
+	box.add_child(row)
+	box.move_child(row, 0)
+	warning.visible = false
+	warning.add_theme_font_size_override("font_size",
+		warning.get_theme_default_font_size() - 2)
+	return help
+
+
+func _stream_header(caps: String, caps_tooltip: String, edscale: float) -> void:
+	_stream_help = _band_header(_stream_box, caps, caps_tooltip, _stream_warning, edscale)
+
+
+func _contact_header(caps: String, caps_tooltip: String, edscale: float) -> void:
+	_contact_help = _band_header(_contact_box, caps, caps_tooltip, _contact_warning, edscale)
+
+
 func _caps_label(text: String, tooltip: String) -> Label:
 	# The provider ⋮ menus' separator recipe: bold + letterspaced caps
 	# two steps under the theme's body size, so the headings follow the
@@ -563,11 +612,31 @@ func _caps_label(text: String, tooltip: String) -> Label:
 
 func _section(text: String, tooltip: String) -> void:
 	var edscale := EditorInterface.get_editor_scale()
+	# Explicit spacer row ahead of every non-first section — the old
+	# min-height-on-the-caps trick depended on text metrics and drifted
+	# against the row pitch, so the gaps above caps ended up uneven.
+	if _grid.get_child_count() > 0:
+		for i in 2:
+			# Control, not Label — an empty label still measures a line
+			# of text high and inflates the gap way past the constant.
+			var spacer := Control.new()
+			spacer.custom_minimum_size.y = SECTION_GAP * edscale
+			_grid.add_child(spacer)
 	for i in 2:
-		var label: Label = _caps_label(text, tooltip) if i == 0 else Label.new()
-		if _grid.get_child_count() > 0:
-			label.custom_minimum_size.y = 24 * edscale
-			label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		if i == 1:
+			# Control, not Label — an empty label still measures a line
+			# of text high and would floor the row height, making the
+			# under-caps knob below meaningless.
+			var filler := Control.new()
+			filler.custom_minimum_size.y = UNDER_CAPS_ROW * edscale
+			_grid.add_child(filler)
+			continue
+		var label: Label = _caps_label(text, tooltip)
+		# The under-caps breathing room lives inside the caps row: a
+		# spacer row below it would cost a full row separation on top of
+		# its height — far coarser than the few px wanted here.
+		label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		label.custom_minimum_size.y = UNDER_CAPS_ROW * edscale
 		_grid.add_child(label)
 
 
