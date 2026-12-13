@@ -136,7 +136,6 @@ func _fill_menu() -> void:
 	# fill: only inside the theme chain does the resolved font exist
 	# (same timing the ENTER_TREE icon fix works around), and theme
 	# swaps then re-wrap a fresh base font.
-	A2GUI.style_menu_separators(_menu)
 	_menu.clear()
 	_view_menu.clear()
 	_thumb_menu.clear()
@@ -239,6 +238,10 @@ func _fill_menu() -> void:
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
 	_menu.add_separator(("A2G Version %s" % plugin.get_addon_version()).to_upper())
+	# Style AFTER the fill: the caps-row inflation loop inside iterates
+	# the menu items, and clearing/rebuilding wipes whatever it applied
+	# — called up front, the icons never survived to the visible menu.
+	A2GUI.style_menu_separators(_menu)
 
 
 ## The release-check result row — nothing before the first check, a
