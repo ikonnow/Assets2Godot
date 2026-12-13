@@ -219,7 +219,6 @@ func _fill_menu() -> void:
 	_menu.set_item_tooltip(-1, plugin.SOURCES_URL)
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
-	_menu.add_separator()
 	_menu.add_separator(("A2G Version %s" % plugin.get_addon_version()).to_upper())
 
 

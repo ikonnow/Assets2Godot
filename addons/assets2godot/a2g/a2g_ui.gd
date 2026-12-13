@@ -29,6 +29,15 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	# the menu's own text strength; the small caps carry the hierarchy.
 	menu.add_theme_color_override(&"font_separator_color",
 		menu.get_theme_color(&"font_color", &"PopupMenu"))
+	# Breathing room under the closing version separator — the panel
+	# otherwise ends nearly flush below the caps. Copy the stylebox so
+	# the editor's other popups keep their stock margins.
+	var panel := menu.get_theme_stylebox(&"panel", &"PopupMenu")
+	if panel != null:
+		var padded := panel.duplicate() as StyleBox
+		if padded != null:
+			padded.content_margin_bottom = padded.content_margin_bottom 				+ 8.0 * EditorInterface.get_editor_scale()
+			menu.add_theme_stylebox_override(&"panel", padded)
 
 
 ## Center a details/dialog window in the editor window, not in the screen.
