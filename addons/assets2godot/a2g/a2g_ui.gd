@@ -57,9 +57,11 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	# engine-measured and per-item padding does not exist.
 	menu.add_theme_constant_override(&"vseparation",
 		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(3.0 * edscale))
-	# Breathing room around the panel edges — top and bottom balanced,
-	# the bottom a touch deeper so the closing version separator doesn't
-	# sit flush against the popup edge. Copy the stylebox so the
+	# Breathing room around the panel edges. The bottom addition is
+	# deliberately small: the inflated version row already contributes
+	# its own half-row of air, and padding stacked on top of it read as
+	# a void — the goal is parity with the gap above the version, not
+	# depth. Copy the stylebox so the
 	# editor's other popups keep their stock margins. Once per menu:
 	# this runs on every refill, and re-reading the stylebox then returns
 	# the already-padded override — unguarded, each menu opening stacked
@@ -71,7 +73,7 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 		var padded := panel.duplicate() as StyleBox
 		if padded != null:
 			padded.content_margin_top = padded.content_margin_top 					+ 4.0 * edscale
-			padded.content_margin_bottom = padded.content_margin_bottom 					+ 10.0 * edscale
+			padded.content_margin_bottom = padded.content_margin_bottom 					+ 2.0 * edscale
 			menu.add_theme_stylebox_override(&"panel", padded)
 
 
