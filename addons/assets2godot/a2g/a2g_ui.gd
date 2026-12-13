@@ -13,6 +13,7 @@ const ICON_PATH = "res://addons/assets2godot/a2g/a2g_icon.svg"
 ## everything else is all caps. Re-applied per _fill_menu so theme
 ## changes follow through.
 static func style_menu_separators(menu: PopupMenu) -> void:
+	var edscale := EditorInterface.get_editor_scale()
 	var sep_font := FontVariation.new()
 	sep_font.base_font = menu.get_theme_default_font()
 	sep_font.variation_embolden = 0.7
@@ -32,11 +33,28 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	var caps_color: Color = menu.get_theme_color(&"font_color", &"PopupMenu")
 	caps_color.a = 0.8
 	menu.add_theme_color_override(&"font_separator_color", caps_color)
+	# Air around the caps rows themselves. PopupMenu rows measure at
+	# content height — and caps text is SMALLER than the items around
+	# it, so separator rows render thinner than their neighbors and the
+	# headings sit squeezed between blocks. There is no per-row padding
+	# theme constant, but rows do grow for tall icons: a fully
+	# transparent 1px-wide icon inflates exactly the separator rows,
+	# vertically centered, so the air lands symmetric above and below
+	# the caps and the flanking dashes stay aligned. The icon is
+	# invisible; its 1px width shifts the centered text by less than a
+	# pixel.
+	var air := int(7.0 * edscale)
+	var body_h := int(menu.get_theme_default_font().get_height(
+		menu.get_theme_default_font_size()))
+	var img := Image.create(1, body_h + 2 * air, false, Image.FORMAT_RGBA8)
+	var spacer_icon := ImageTexture.create_from_image(img)
+	for i in menu.item_count:
+		if menu.is_item_separator(i) and not menu.get_item_text(i).is_empty():
+			menu.set_item_icon(i, spacer_icon)
 	# A little more air in the row rhythm — the stock vseparation packs
 	# rows tight enough that the caps separators read as part of the
 	# block above them. Uniform by necessity: PopupMenu rows are
 	# engine-measured and per-item padding does not exist.
-	var edscale := EditorInterface.get_editor_scale()
 	menu.add_theme_constant_override(&"vseparation",
 		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(3.0 * edscale))
 	# Breathing room around the panel edges — top and bottom balanced,
