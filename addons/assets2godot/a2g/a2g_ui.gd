@@ -25,17 +25,20 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	menu.add_theme_font_size_override(&"font_separator_size",
 		menu.get_theme_default_font_size() - 3)
 	# The stock separator color is the body color at 35% alpha — at caps
-	# size the headings read as thin gray instead of bold. Lift them to
-	# the menu's own text strength; the small caps carry the hierarchy.
-	menu.add_theme_color_override(&"font_separator_color",
-		menu.get_theme_color(&"font_color", &"PopupMenu"))
+	# size the headings read as thin gray instead of bold. Lift them
+	# toward the menu's own text strength, but keep a whisper of the
+	# hierarchy dimming: 80% alpha, so the caps sit one step below the
+	# items they introduce.
+	var caps_color: Color = menu.get_theme_color(&"font_color", &"PopupMenu")
+	caps_color.a = 0.8
+	menu.add_theme_color_override(&"font_separator_color", caps_color)
 	# A little more air in the row rhythm — the stock vseparation packs
 	# rows tight enough that the caps separators read as part of the
 	# block above them. Uniform by necessity: PopupMenu rows are
 	# engine-measured and per-item padding does not exist.
 	var edscale := EditorInterface.get_editor_scale()
 	menu.add_theme_constant_override(&"vseparation",
-		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(2.0 * edscale))
+		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(3.0 * edscale))
 	# Breathing room around the panel edges — top and bottom balanced,
 	# the bottom a touch deeper so the closing version separator doesn't
 	# sit flush against the popup edge. Copy the stylebox so the
