@@ -30,6 +30,8 @@ const SECTION_GAP := 7.0
 const UNDER_CAPS_ROW := 29.0
 
 var _stream_box: VBoxContainer
+var _stream_caps: Label
+var _contact_caps: Label
 var _contact_box: VBoxContainer
 var _download_dir: LineEdit
 var _download_dir_dialog: EditorFileDialog
@@ -197,6 +199,7 @@ The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings �
 		_stream_warning.custom_minimum_size.x = 300 * edscale
 		_stream_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 		_stream_warning.text = _texture_streaming_warning()
+		_sync_caps_tooltip(_stream_caps, _stream_warning)
 		_stream_header("Texture streaming (Godot 4.8)", "Experimental texture streaming for newly downloaded\nmaterial maps. These are project settings, shared through\nproject.godot. Both switches must be on before A2G\nrewrites imports.", edscale)
 		_texture_streaming = CheckBox.new()
 		_texture_streaming.name = "TextureStreamingEnabled"
@@ -221,6 +224,7 @@ The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings �
 		_contact_warning.custom_minimum_size.x = 300 * edscale
 		_contact_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 		_contact_warning.text = _contact_shadow_warning()
+		_sync_caps_tooltip(_contact_caps, _contact_warning)
 		_contact_header("Contact shadows (Godot 4.8)", "Forward+ contact-shadow rendering.\nThis is a project setting, shared through project.godot; enabling it never edits the open scene or its lights.", edscale)
 		_contact_shadows = CheckBox.new()
 		_contact_shadows.name = "ContactShadowsEnabled"
@@ -548,27 +552,45 @@ func _settle_and_clamp() -> void:
 ## Section headline: caps + emboldened + letter-spaced — the same
 ## FontVariation recipe the preview panel's headlines use (A2G
 ## branding), wrapped around the theme's own default font.
-## Section header for the bottom band: the caps label, with the
-## explainer permanently visible beneath the rows at a smaller size.
-## These two switches are load-bearing for 4.8 — hiding their caveats
-## behind a toggle hid exactly the context a first-time user needs.
+## Section header for the bottom band: just the caps label. The
+## explainer never renders — the band stays compact — but its text
+## rides on the caps tooltip, so the caveats are one hover away.
+## Returns the caps label so renderer-dependent warning variants can
+## re-sync the tooltip when the text updates.
 func _band_header(box: VBoxContainer, caps: String, caps_tooltip: String,
-		warning: Label, edscale: float) -> void:
+		warning: Label, edscale: float) -> Label:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", int(6 * edscale))
-	row.add_child(_caps_label(caps, caps_tooltip))
+	var label := _caps_label(caps, caps_tooltip + "
+
+" + warning.text)
+	row.add_child(label)
 	box.add_child(row)
 	box.move_child(row, 0)
-	warning.add_theme_font_size_override("font_size",
-		warning.get_theme_default_font_size() - 2)
+	warning.visible = false
+	return label
 
 
 func _stream_header(caps: String, caps_tooltip: String, edscale: float) -> void:
-	_band_header(_stream_box, caps, caps_tooltip, _stream_warning, edscale)
+	_stream_caps = _band_header(_stream_box, caps, caps_tooltip, _stream_warning, edscale)
 
 
 func _contact_header(caps: String, caps_tooltip: String, edscale: float) -> void:
-	_band_header(_contact_box, caps, caps_tooltip, _contact_warning, edscale)
+	_contact_caps = _band_header(_contact_box, caps, caps_tooltip, _contact_warning, edscale)
+
+
+## Re-apply the explainer portion of a band caps tooltip after the
+## warning text changes renderer-dependent variants — the base caps
+## tooltip is everything before the blank-line separator.
+func _sync_caps_tooltip(caps: Label, warning: Label) -> void:
+	if caps == null:
+		return
+	var base := caps.tooltip_text.split("
+
+")[0]
+	caps.tooltip_text = base + "
+
+" + warning.text
 
 
 func _caps_label(text: String, tooltip: String) -> Label:
