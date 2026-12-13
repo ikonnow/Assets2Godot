@@ -208,7 +208,6 @@ func _fill_menu() -> void:
 	_menu.set_item_tooltip(-1, plugin.SOURCES_URL)
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
-	_menu.add_separator()
 	_menu.add_separator(("Blendkit Version %s" % plugin.get_addon_version()).to_upper())
 	if plugin.connection.is_client_connected() and plugin.connection.connected_client_version:
 		_menu.add_separator(("Blendkit Client Version %s" % plugin.connection.connected_client_version).to_upper())
