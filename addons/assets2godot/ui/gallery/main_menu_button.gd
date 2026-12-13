@@ -181,7 +181,6 @@ func _on_toggled(pressed: bool) -> void:
 
 
 func _fill_menu() -> void:
-	A2GUI.style_menu_separators(_menu)
 	_menu.clear()
 	_menu.add_icon_item(plugin.connection.get_state_icon(), "Client: %s" % plugin.connection.status_text(), Item.STATUS)
 	_menu.set_item_disabled(-1, true)
@@ -211,6 +210,10 @@ func _fill_menu() -> void:
 	_menu.add_separator(("Blendkit Version %s" % plugin.get_addon_version()).to_upper())
 	if plugin.connection.is_client_connected() and plugin.connection.connected_client_version:
 		_menu.add_separator(("Blendkit Client Version %s" % plugin.connection.connected_client_version).to_upper())
+	# Style AFTER the fill: the caps-row inflation loop inside iterates
+	# the menu items, and clearing/rebuilding wipes whatever it applied
+	# — called up front, the icons never survived to the visible menu.
+	A2GUI.style_menu_separators(_menu)
 
 
 ## Who is logged in and the plan on top, then logging in or out.

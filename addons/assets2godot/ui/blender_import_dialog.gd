@@ -179,6 +179,7 @@ func _selected() -> Choice:
 
 
 func _load() -> void:
+	_versions.clear()
 	var current := Choice.NATIVE if BlenderImport.blend_import_enabled() else Choice.DONT_IMPORT
 	for i in _choices.size():
 		_choices[i].set_pressed_no_signal(i == current)
@@ -246,13 +247,13 @@ func _refresh() -> void:
 func _version(path: String) -> Variant:
 	if path.is_empty():
 		return ""
-	# Cache hits only — never misses. A failed check is almost always
-	# transient (the installer still writing, a first-run scan holding the
-	# fresh exe), and caching it made one bad moment stick for the whole
-	# dialog session with no way to retry short of retyping the path.
-	if _versions.has(path) and not str(_versions[path]).is_empty():
+	# Misses are cached too — a dead path (uninstalled Blender, typo)
+	# resolves in milliseconds, and retrying it on every refresh spins
+	# an endless Checking… loop. Freshness lives one level up: the cache
+	# clears when the dialog opens, so every new dialog session re-probes
+	# — the retry path for a transient failure is reopening the dialog.
+	if _versions.has(path):
 		return _versions[path]
-	_versions.erase(path)
 	if not _tasks.has(path):
 		_tasks[path] = WorkerThreadPool.add_task(func():
 			_on_version.call_deferred(path, BlenderImport.blender_version(path)))

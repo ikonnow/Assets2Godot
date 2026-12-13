@@ -176,7 +176,6 @@ func _on_toggled(pressed: bool) -> void:
 ## no login, the license is the "plan"), links, versions. Short labels only:
 ## the popup is as wide as its longest item.
 func _fill_menu() -> void:
-	A2GUI.style_menu_separators(_menu)
 	_menu.clear()
 	var cs := _catalog_state()
 	var cat_icon: Texture2D = get_theme_icon("StatusSuccess", "EditorIcons") if cs == 1 else \
@@ -213,6 +212,10 @@ func _fill_menu() -> void:
 	_menu.add_icon_item(get_theme_icon("Debug", "EditorIcons"), "Report an Issue", Item.ISSUES)
 	_menu.set_item_tooltip(-1, plugin.ISSUES_URL)
 	_menu.add_separator(("A2G Version %s" % plugin.get_addon_version()).to_upper())
+	# Style AFTER the fill: the caps-row inflation loop inside iterates
+	# the menu items, and clearing/rebuilding wipes whatever it applied
+	# — called up front, the icons never survived to the visible menu.
+	A2GUI.style_menu_separators(_menu)
 
 
 func _on_id_pressed(id: int) -> void:
