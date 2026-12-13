@@ -246,8 +246,13 @@ func _refresh() -> void:
 func _version(path: String) -> Variant:
 	if path.is_empty():
 		return ""
-	if _versions.has(path):
+	# Cache hits only — never misses. A failed check is almost always
+	# transient (the installer still writing, a first-run scan holding the
+	# fresh exe), and caching it made one bad moment stick for the whole
+	# dialog session with no way to retry short of retyping the path.
+	if _versions.has(path) and not str(_versions[path]).is_empty():
 		return _versions[path]
+	_versions.erase(path)
 	if not _tasks.has(path):
 		_tasks[path] = WorkerThreadPool.add_task(func():
 			_on_version.call_deferred(path, BlenderImport.blender_version(path)))

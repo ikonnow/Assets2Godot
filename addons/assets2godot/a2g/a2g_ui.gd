@@ -31,7 +31,12 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 		menu.get_theme_color(&"font_color", &"PopupMenu"))
 	# Breathing room under the closing version separator — the panel
 	# otherwise ends nearly flush below the caps. Copy the stylebox so
-	# the editor's other popups keep their stock margins.
+	# the editor's other popups keep their stock margins. Once per menu:
+	# this runs on every refill, and re-reading the stylebox then returns
+	# the already-padded override — unguarded, each menu opening stacked
+	# another 8px onto the bottom.
+	if menu.has_theme_stylebox_override(&"panel"):
+		return
 	var panel := menu.get_theme_stylebox(&"panel", &"PopupMenu")
 	if panel != null:
 		var padded := panel.duplicate() as StyleBox
