@@ -29,9 +29,17 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	# the menu's own text strength; the small caps carry the hierarchy.
 	menu.add_theme_color_override(&"font_separator_color",
 		menu.get_theme_color(&"font_color", &"PopupMenu"))
-	# Breathing room under the closing version separator — the panel
-	# otherwise ends nearly flush below the caps. Copy the stylebox so
-	# the editor's other popups keep their stock margins. Once per menu:
+	# A little more air in the row rhythm — the stock vseparation packs
+	# rows tight enough that the caps separators read as part of the
+	# block above them. Uniform by necessity: PopupMenu rows are
+	# engine-measured and per-item padding does not exist.
+	var edscale := EditorInterface.get_editor_scale()
+	menu.add_theme_constant_override(&"vseparation",
+		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(2.0 * edscale))
+	# Breathing room around the panel edges — top and bottom balanced,
+	# the bottom a touch deeper so the closing version separator doesn't
+	# sit flush against the popup edge. Copy the stylebox so the
+	# editor's other popups keep their stock margins. Once per menu:
 	# this runs on every refill, and re-reading the stylebox then returns
 	# the already-padded override — unguarded, each menu opening stacked
 	# another 8px onto the bottom.
@@ -41,7 +49,8 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	if panel != null:
 		var padded := panel.duplicate() as StyleBox
 		if padded != null:
-			padded.content_margin_bottom = padded.content_margin_bottom 				+ 8.0 * EditorInterface.get_editor_scale()
+			padded.content_margin_top = padded.content_margin_top 					+ 4.0 * edscale
+			padded.content_margin_bottom = padded.content_margin_bottom 					+ 10.0 * edscale
 			menu.add_theme_stylebox_override(&"panel", padded)
 
 

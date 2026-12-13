@@ -31,8 +31,6 @@ const UNDER_CAPS_ROW := 29.0
 
 var _stream_box: VBoxContainer
 var _contact_box: VBoxContainer
-var _stream_help: Button
-var _contact_help: Button
 var _download_dir: LineEdit
 var _download_dir_dialog: EditorFileDialog
 var _model_format: OptionButton
@@ -376,11 +374,9 @@ func _load() -> void:
 		_texture_streaming.set_pressed_no_signal(plugin.texture_streaming_enabled())
 		_streamed_imports.set_pressed_no_signal(plugin.streamed_texture_imports_enabled())
 		_stream_warning.text = _texture_streaming_warning()
-		_stream_help.tooltip_text = _stream_warning.text
 	if _contact_shadows != null:
 		_contact_shadows.set_pressed_no_signal(plugin.contact_shadows_enabled())
 		_contact_warning.text = _contact_shadow_warning()
-		_contact_help.tooltip_text = _contact_warning.text
 	for p in PROVIDER_DEFAULTS:
 		var key := str(p["key"])
 		_fmt_rows[key].select(maxi(0, ["default", "auto", "jpg", "png"].find(
@@ -552,43 +548,27 @@ func _settle_and_clamp() -> void:
 ## Section headline: caps + emboldened + letter-spaced — the same
 ## FontVariation recipe the preview panel's headlines use (A2G
 ## branding), wrapped around the theme's own default font.
-## Section header for the bottom band: caps + a small "?" toggle that
-## shows or hides the section's explainer. Collapsed — the default — the
-## prose still hovers on the button itself as a tooltip; expanded it
-## renders smaller under the rows. The band wastes no vertical budget
-## on text nobody reads twice.
+## Section header for the bottom band: the caps label, with the
+## explainer permanently visible beneath the rows at a smaller size.
+## These two switches are load-bearing for 4.8 — hiding their caveats
+## behind a toggle hid exactly the context a first-time user needs.
 func _band_header(box: VBoxContainer, caps: String, caps_tooltip: String,
-		warning: Label, edscale: float) -> Button:
+		warning: Label, edscale: float) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", int(6 * edscale))
 	row.add_child(_caps_label(caps, caps_tooltip))
-	var spring := Control.new()
-	spring.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(spring)
-	var help := Button.new()
-	help.text = "?"
-	help.flat = true
-	help.focus_mode = Control.FOCUS_NONE
-	help.mouse_default_cursor_shape = Control.CURSOR_HELP
-	help.tooltip_text = warning.text
-	help.pressed.connect(func():
-		warning.visible = not warning.visible
-		help.text = "×" if warning.visible else "?")
-	row.add_child(help)
 	box.add_child(row)
 	box.move_child(row, 0)
-	warning.visible = false
 	warning.add_theme_font_size_override("font_size",
 		warning.get_theme_default_font_size() - 2)
-	return help
 
 
 func _stream_header(caps: String, caps_tooltip: String, edscale: float) -> void:
-	_stream_help = _band_header(_stream_box, caps, caps_tooltip, _stream_warning, edscale)
+	_band_header(_stream_box, caps, caps_tooltip, _stream_warning, edscale)
 
 
 func _contact_header(caps: String, caps_tooltip: String, edscale: float) -> void:
-	_contact_help = _band_header(_contact_box, caps, caps_tooltip, _contact_warning, edscale)
+	_band_header(_contact_box, caps, caps_tooltip, _contact_warning, edscale)
 
 
 func _caps_label(text: String, tooltip: String) -> Label:
