@@ -5,6 +5,50 @@
 This fork continues the Blendkit for Godot lineage under the Assets2Godot
 name. Entries below `0.8.0` are upstream history, kept for reference.
 
+## 0.12.0 - 2026-12-13
+
+### Added
+
+- **Godot 4.8 support, with native docks**: the Assets2Godot surface becomes
+  a real editor dock on Godot 4.8 — movable, closable, floating, in every
+  dock layout — instead of the legacy main-screen overlay, which stays in
+  place on Godot 4.4-4.7. The supported line is now 4.4 through 4.8.
+- **Streamed texture imports** (opt-in, Godot 4.8+): downloads can import
+  their texture maps as `StreamedTexture2D`, so large scenes stream texture
+  data instead of holding every map in memory. Two switches in Settings —
+  project texture streaming plus the import rewrite — with the honest
+  caveats one hover away.
+- **Contact shadows switch** (Godot 4.8): one Settings row writes the
+  project-wide Forward+ contact-shadow setting — sharper DirectionalLight3D
+  shadow ends at the cost of the normal/roughness prepass, never touching
+  scenes or lights.
+- **Exact-first fuzzy search**: provider catalogs rank exact substring hits
+  ahead of fuzzy matches, on Godot 4.8 through the native engine matcher.
+- **Auto-download on drop opt-out**: dropping a not-yet-downloaded asset
+  has always fetched it on the spot — every provider ⋮ menu and the
+  Settings dialog now carry the global switch. Off makes the drop refuse
+  with a status hint; downloaded assets and FileSystem-dock drops are
+  unaffected.
+
+### Changed
+
+- **Settings dialog reworked**: compact two-column layout with a separated
+  bottom band for the Godot 4.8 rendering controls, section typography
+  unified with the menu caps, roughly a quarter smaller than before.
+- **Menu typography and rhythm**: provider and panel ⋮ menus share one
+  caps-separator recipe — bold, letterspaced, slightly dimmed — with
+  breathing room around section headings and consistent version rows
+  (`A2G VERSION …` / `BLENDKIT VERSION …`) at the bottom.
+
+### Fixed
+
+- Blender version checks no longer stick for an entire editor session:
+  results cache per dialog opening, so a transient failure (fresh install,
+  first-run scan) recovers by reopening the dialog, and a dead path reports
+  immediately instead of spinning on Checking….
+- ⋮ menu bottom padding no longer grows every time the menu opens.
+- The file pointer stays visible inside Godot 4.8 docks.
+
 ## 0.11.0 - 2026-12-07
 
 ### Added
