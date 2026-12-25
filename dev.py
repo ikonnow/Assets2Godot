@@ -26,7 +26,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 PLUGIN_SRC_DIR = "addons"
-PLUGIN_DIR = "assets2godot"
+PLUGIN_DIR = "a2g"
 CLIENT_DIR = "bk_client"
 # Fork of BlenderKit/bk_client carrying the A2G provider/index endpoints —
 # upstream releases lack them, so builds must come from this repo.
@@ -41,9 +41,9 @@ CLIENT_BINARIES = {
 }
 GITHUB_API = "https://api.github.com"
 CLIENT_DIST_DIR = "client-dist"
-USER_AGENT = "blendkit-godot-build"
+USER_AGENT = "a2g-build"
 RESULT_DIR = "out"
-ARCHIVE_BASE_NAME = "assets2godot"
+ARCHIVE_BASE_NAME = "a2g"
 PLUGIN_CLIENT_DIR = os.path.join(PLUGIN_SRC_DIR, PLUGIN_DIR, "client")
 
 # Root LICENSE stays verbatim for GitHub license detection; the plugin copy
@@ -373,7 +373,7 @@ def get_archive_base_name(version: str) -> str:
 
 def get_plugin_version() -> str:
     """Read plugin version from plugin.cfg."""
-    config_path = os.path.join(PLUGIN_SRC_DIR, "assets2godot", "plugin.cfg")
+    config_path = os.path.join(PLUGIN_SRC_DIR, PLUGIN_DIR, "plugin.cfg")
     config = configparser.ConfigParser()
     config.read(config_path)
     return config.get("plugin", "version").strip('"')
@@ -381,7 +381,7 @@ def get_plugin_version() -> str:
 
 def set_plugin_version(version: str):
     """Update plugin version in plugin.cfg."""
-    config_path = os.path.join(PLUGIN_SRC_DIR, "assets2godot", "plugin.cfg")
+    config_path = os.path.join(PLUGIN_SRC_DIR, PLUGIN_DIR, "plugin.cfg")
     version = version.lstrip("v")
     print(f"# Setting version to {version} in {config_path}")
 
@@ -477,7 +477,7 @@ def build_archive(result_dir=RESULT_DIR, allow_partial_client=False, no_client_b
         )
 
     archive_size = human_readable_size(os.path.getsize(archive_path))
-    print("✓ Blendkit Godot plugin archive DONE \\o/")
+    print("✓ A2G plugin archive DONE \\o/")
     print(f"ZIP archive: {archive_path} ({archive_size})")
 
 
@@ -783,7 +783,7 @@ parser_build_client.add_argument(
 parser_build_plugin = subparsers.add_parser(
     "build-plugin",
     help="Copy client binaries into plugin directory.",
-    description="Copy client binaries into addons/assets2godot/client/ (in-place).",
+    description="Copy client binaries into addons/a2g/client/ (in-place).",
     formatter_class=NiceHelpFormatter,
 )
 parser_build_plugin.set_defaults(func=build_plugin)

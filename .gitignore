@@ -4,11 +4,12 @@
 # client releases (downloaded + extracted on-demand)
 /client-dist
 # client binaries (built on-demand)
-/addons/assets2godot/client
-# downloaded assets — everything lands under res://Assets2Godot/
+/addons/a2g/client
+# downloaded assets — everything lands under res://a2g_assets/
 # (provider roots + bk_assets); every child dir is a download root.
-# /bk_assets kept for old layouts.
+# /bk_assets and /Assets2Godot kept for old layouts.
 /bk_assets
+/a2g_assets/*/
 /Assets2Godot/*/
 /out
 .godot

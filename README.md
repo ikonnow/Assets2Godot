@@ -23,7 +23,7 @@
   </p>
   <p>
     <img src="img/Assets2Godot_Polyhaven.jpg" width="844"
-      alt="Assets2Godot on Godot 4.8 — the native A2G main-screen dock browsing the live Polyhaven catalog: provider tabs, search, filters and CC0 asset cards">
+      alt="A2G on Godot 4.8 — the native A2G main-screen dock browsing the live Polyhaven catalog: provider tabs, search, filters and CC0 asset cards">
   </p>
   <p>
     <img src="img/Assets2Godot_details.webp" width="844"
@@ -35,13 +35,13 @@
 
 ## What it is
 
-**Assets2Godot** is a free, open-source (GPLv2) Godot 4 editor plugin and
+**A2G** is a free, open-source (GPLv2) Godot 4 editor plugin and
 asset manager that turns the editor into an asset browser and staging
 ground for multiple sources at once — free CC0 game assets (3D models,
 PBR materials, textures, HDRIs) plus your own library:
 
 - **BlendKit tab** — the full upstream Blendkit for Godot experience:
-  search, filters, plans/login, downloads into `Assets2Godot/bk_assets/`
+  search, filters, plans/login, downloads into `a2g_assets/bk_assets/`
   (needs the bundled `bk_client` daemon).
 - **Polyhaven + ambientCG tabs** — the public CC0 catalogs (models,
   materials, textures, HDRIs, brushes, decals, atlases) in pure
@@ -60,7 +60,7 @@ PBR materials, textures, HDRIs) plus your own library:
 - Right-click any provider card for a compact **quick-download** tile
   (format picker + one-click download).
 
-All provider downloads land under `res://Assets2Godot/<provider>/` — one
+All provider downloads land under `res://a2g_assets/<provider>/` — one
 shared, gitignored parent next to your project files.
 
 Status: **experimental (alpha)** — the core surfaces work; expect rough
@@ -83,19 +83,24 @@ Download the ZIP from
 [Releases](https://github.com/ikonnow/Assets2Godot/releases) or
 [itch.io](https://ikonnow.itch.io/assets2godot), extract into your
 project root, then **Project → Project Settings → Plugins → enable
-Assets2Godot**. On Godot 4.8 the workspace is a native editor dock named
+A2G**. On Godot 4.8 the workspace is a native editor dock named
 **A2G** (the main-screen layout on a fresh install; move or close it like
 any other editor dock). On Godot 4.4–4.7 it appears in the editor's top bar
 next to **Asset Store**.
 
-Upgrading: delete `addons/assets2godot/`, then install the new version.
+Upgrading: delete the add-on folder, then install the new version.
+
+Coming from **Assets2Godot** (0.12 and older): delete `addons/assets2godot/`,
+install, and enable **A2G** once. Your settings carry over, and a project
+that already has `res://Assets2Godot/` keeps downloading there, so scene
+references stay intact.
 
 ### Godot 4.8 texture streaming
 
 Godot 4.8's experimental texture streaming is available for freshly
 downloaded material maps, but stays off by default. It requires both
 `rendering/textures/streaming/enabled` and
-`assets2godot/import/streamed_textures` in the same project; the A2G
+`a2g/import/streamed_textures` in the same project; the A2G
 settings dialog exposes both switches when the editor supports them. Only
 fresh downloads inside the project are rewritten — existing projects,
 hand-edited imports and external libraries are never migrated. Streaming
@@ -111,7 +116,7 @@ Requires **Python 3**; **Go** only for `--from-source`.
 ```sh
 git clone https://github.com/ikonnow/Assets2Godot.git
 cd Assets2Godot
-python dev.py build     # client binaries + plugin → out/assets2godot_vX.Y.Z.zip
+python dev.py build     # client binaries + plugin → out/a2g_vX.Y.Z.zip
 python dev.py           # all commands (test, e2e, launch-status, ...)
 ```
 
@@ -130,7 +135,7 @@ the plugin. Architecture notes and the provider-integration spec live in
 
 ## Credits & License
 
-Assets2Godot is Free and Open Source Software under **GPLv2**.
+A2G is Free and Open Source Software under **GPLv2**.
 
 It is based on [Blendkit for Godot](https://github.com/BlenderKit/bk_godot)
 by **Jakub Ruzicka** and **Andreas Gajdosik** (BlenderKit s.r.o.) — upstream
@@ -138,11 +143,11 @@ history, license and notices are preserved. The `bk_client` helper is a
 fork of [BlenderKit/bk_client](https://github.com/BlenderKit/bk_client).
 Provider logos: Poly Haven per their
 [API terms](https://polyhaven.com/our-api), ambientCG per its brand
-guide — see [`addons/assets2godot/logo/LICENSE`](addons/assets2godot/logo/LICENSE).
+guide — see [`addons/a2g/logo/LICENSE`](addons/a2g/logo/LICENSE).
 
 ## Support
 
-Assets2Godot is maintained in my spare time. If it saves you time, you can
+A2G is maintained in my spare time. If it saves you time, you can
 support the work voluntarily via
 [**ingmar.konnow.de/support**](https://ingmar.konnow.de/#/portal/support)
 (Stripe, any amount — donations are appreciated, not required, and don't

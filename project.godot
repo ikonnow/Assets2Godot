@@ -14,7 +14,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 [application]
 
-config/name="Assets2Godot"
+config/name="A2G"
 run/main_scene="uid://ca2g0previewsc1"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="uid://5n2k0xbtnud2"
@@ -27,7 +27,7 @@ downloads/model_format="gltf_godot"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/assets2godot/plugin.cfg")
+enabled=PackedStringArray("res://addons/a2g/plugin.cfg")
 
 [rendering]
 

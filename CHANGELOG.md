@@ -1,9 +1,18 @@
 # Changelog
 
-## Assets2Godot
+## A2G
 
-This fork continues the Blendkit for Godot lineage under the Assets2Godot
-name. Entries below `0.8.0` are upstream history, kept for reference.
+This fork continues the Blendkit for Godot lineage under the A2G name
+(Assets2Godot up to 0.12.0). Entries below `0.8.0` are upstream history, kept for reference.
+
+## Unreleased
+
+### Changed
+
+- **Assets2Godot is now A2G.** The add-on lives in `addons/a2g/` and new
+  projects download into `res://a2g_assets/`. To upgrade, delete
+  `addons/assets2godot/`, install, and enable **A2G** once. Settings carry
+  over; projects with an existing `res://Assets2Godot/` folder keep using it.
 
 ## 0.12.0 - 2026-12-13
 
