@@ -23,3 +23,8 @@ __pycache__
 
 # local scratch helpers + probe outputs
 /tests/_*
+
+# import sidecars inside the unimported-by-design fixture dir
+# (tests/fixtures/placeable/.gdignore keeps them unimported; a committed
+# sidecar would flip ResourceLoader.exists and break the hdri wait test)
+/tests/fixtures/**/*.import
