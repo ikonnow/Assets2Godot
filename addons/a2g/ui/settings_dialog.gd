@@ -77,7 +77,7 @@ const PROVIDER_DEFAULTS := [
 ## Called by the menu once the plugin is known.
 func setup(new_plugin: EditorPlugin) -> void:
 	plugin = new_plugin
-	title = "Assets to Godot Settings"
+	title = "A2G Settings"
 	# No footer button — the window's own close control does it; hiding
 	# the OK button collapses the empty footer row with it.
 	get_ok_button().hide()
@@ -145,23 +145,23 @@ func setup(new_plugin: EditorPlugin) -> void:
 		_prov_checks[key] = check
 
 	_use_column(_grid_right)
-	_section("Panel", "The A2G panel itself — where it lives and how its tabs look.\nSaved in your editor settings. Also in Editor Settings → a2g.")
+	_section("Panel", "The A2G panel itself — where it lives and how its tabs look.\nSaved in your editor settings. Also in Editor Settings → A2G.")
 	if plugin.native_main_dock():
 		var native_hint := Label.new()
 		native_hint.name = "A2GPanelNativeHint"
 		native_hint.text = "Native editor dock"
 		native_hint.mouse_filter = Control.MOUSE_FILTER_PASS
-		_row("Assets to Godot panel", native_hint, "Godot 4.8 manages A2G as a native editor dock.\nUse the dock's ⋮ menu for position, floating and close; there is no Embedded/Docked compatibility mode on this version.")
+		_row("A2G panel", native_hint, "Godot 4.8 manages A2G as a native editor dock.\nUse the dock's ⋮ menu for position, floating and close; there is no Embedded/Docked compatibility mode on this version.")
 	else:
 		_a2g_panel = _options(["Embedded (main screen)", "Docked"])
 		_a2g_panel.item_selected.connect(func(i): plugin.set_panel_mode(i))
-		_row("Assets to Godot panel", _a2g_panel, "Where the A2G panel opens.\nEmbedded keeps it inside its own main screen; Docked moves it into a native editor dock — the dock's ⋮ menu then offers dock position, floating and close, and the header button toggles the same setting.")
+		_row("A2G panel", _a2g_panel, "Where the A2G panel opens.\nEmbedded keeps it inside its own main screen; Docked moves it into a native editor dock — the dock's ⋮ menu then offers dock position, floating and close, and the header button toggles the same setting.")
 	_a2g_tablogos = CheckBox.new()
 	_a2g_tablogos.text = "Show provider logos in the main tabs"
 	_a2g_tablogos.toggled.connect(plugin.set_tab_logos)
 	_row("Provider logos", _a2g_tablogos, "Marks BlendKit, Polyhaven and ambientCG tabs with their provider logo.\nOff keeps the tabs text-only like the editor's own — the A2G menu's 'Provider logos in tabs' toggles the same setting.")
 
-	_section("Download defaults", "Which option drag & drop, the quick-download tile and the details popup preselect for texture-bearing providers.\nProvider rows override the global default; 'Provider default' inherits it.\nAlso in Editor Settings → a2g.")
+	_section("Download defaults", "Which option drag & drop, the quick-download tile and the details popup preselect for texture-bearing providers.\nProvider rows override the global default; 'Provider default' inherits it.\nAlso in Editor Settings → A2G.")
 	_tex_format = _options(["Auto", "JPEG", "PNG"])
 	_tex_format.item_selected.connect(func(i): _set_es("a2g/texture_format", ["auto", "jpg", "png"][i]))
 	_row("Texture format", _tex_format, "Default map format for new texture downloads.\nAuto picks PNG when the asset ships an opacity map (alpha needs lossless edges) and JPEG otherwise — JPEG is ~3× smaller.\nPNG keeps mask edges lossless; JPEG still renders transparent through the alpha bake, just with softer/noisier cutout edges.")
@@ -185,7 +185,7 @@ func setup(new_plugin: EditorPlugin) -> void:
 	_dl_on_drop.toggled.connect(A2GUI.set_download_on_drop)
 	_row("Auto-download on drop", _dl_on_drop, "Dragging a not-yet-downloaded asset onto a scene surface or inspector material slot downloads it on the spot, then places or assigns it.
 Off makes the drop refuse instead — download the asset from its card first. Dragging onto the FileSystem dock always downloads: that gesture IS the download.
-The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings → a2g.")
+The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings → A2G.")
 
 	if plugin.streamed_texture_import_supported():
 		_stream_warning = Label.new()
@@ -274,7 +274,7 @@ The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings �
 	_row("Terrain grid", _terrain_res, "Vertex grid the heightmap decimates to for placed terrains — 257 keeps ~66k verts, higher costs memory for detail the heightmap may not have.")
 
 	_use_column(_grid_right)
-	_section("Files", "The local file browser — how files list, how big thumbs render,\nhow much of the open scene it collects. Saved in your editor settings.\nAlso in Editor Settings → a2g.")
+	_section("Files", "The local file browser — how files list, how big thumbs render,\nhow much of the open scene it collects. Saved in your editor settings.\nAlso in Editor Settings → A2G.")
 	_a2g_view = _options(["Grid", "List"])
 	# The browser's own persistence key — a2g_browser reads/writes
 	# browser_display_mode; anything else would be a dead setting.
@@ -330,7 +330,7 @@ The provider tabs' ⋮ menus toggle the same setting. Also in Editor Settings �
 	_uuid_names.item_selected.connect(func(i): plugin.set_uuid_names(plugin.UUID_NAMES[i][0]))
 	_row("UUIDs in Names", _uuid_names, "How downloaded folders and files are named, for new downloads.\nFull: with the whole asset and file UUIDs, like chair_1a2b3c4d-…/chair_gltf_godot_5e6f7a8b-….glb.\nShort: with their first 8 characters, like chair_1a2b3c4d/chair_gltf_godot_5e6f7a8b.glb.\nStrip: without them, like chair/chair_gltf_godot.glb. Assets with the same name get a short UUID. A newer version of an asset replaces the older one in its folder.")
 
-	_section("BlendKit client", "The vendored Client daemon the BlendKit gallery talks to.\nSaved in your editor settings for all projects. Also in Editor Settings → Blendkit.")
+	_section("BlendKit client", "The vendored Client daemon the BlendKit gallery talks to.\nSaved in your editor settings for all projects. Also in Editor Settings → A2G.")
 	_port = _options(ClientConnection.CLIENT_PORTS)
 	_port.item_selected.connect(func(i): plugin.set_preferred_port(ClientConnection.CLIENT_PORTS[i]))
 	_row("Port", _port, "Port on which the plugin starts the Client when none is running.")

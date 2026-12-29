@@ -17,9 +17,9 @@ const SETTING_DOWNLOAD_DIR = "blendkit/downloads/directory"
 const SETTING_MODEL_FORMAT = "blendkit/downloads/model_format"
 const SETTING_RESOLUTION = "blendkit/downloads/resolution"
 const SETTING_UUID_NAMES = "blendkit/downloads/uuids_in_names"
-const SETTING_CLIENT_ENABLED = "blendkit/client/enabled"
-const SETTING_PORT = "blendkit/client/port"
-const SETTING_LOG_LEVEL = "blendkit/client/log_level"
+const SETTING_CLIENT_ENABLED = "a2g/client/enabled"
+const SETTING_PORT = "a2g/client/port"
+const SETTING_LOG_LEVEL = "a2g/client/log_level"
 # A2G — local index browser and unified Assets tab.
 # The browser persists its view under browser_display_mode — the same
 # key a2g_browser reads; registering an alias would be a dead setting.
@@ -220,6 +220,24 @@ var _preview_tick := 0
 const PREVIEW_RECHECK := 30
 
 
+## Godot derives the settings section label from the key prefix before
+## the first slash and force-capitalizes the pieces — "a2g" renders as
+## "A 2g", no key naming can change that. The label does go through the
+## godot.properties translation domain though (localize_settings is on
+## by default), so mapping the processed string is the one route to a
+## literal "A2G" — covering both editor and project settings dialogs.
+## Cosmetic-only: with localization off the section reads "A 2g".
+static func _inject_section_translation() -> void:
+	if not TranslationServer.has_method("get_or_add_domain"):
+		return
+	var domain: Object = TranslationServer.get_or_add_domain(&"godot.properties")
+	var tr := Translation.new()
+	tr.locale = "en"
+	for source in ["A 2g", "A2g", "a2g"]:
+		tr.add_message(source, "A2G")
+	domain.add_translation(tr)
+
+
 func _enter_tree() -> void:
 	# godotengine/godot#114067: on the gl_compatibility renderer the
 	# texture importer spins up a separate Vulkan/D3D12 device for GPU
@@ -233,6 +251,7 @@ func _enter_tree() -> void:
 	if EditorInterface.is_plugin_enabled("assets2godot"):
 		push_warning("A2G: disabling the old Assets2Godot add-on — delete addons/assets2godot/.")
 		EditorInterface.set_plugin_enabled.call_deferred("assets2godot", false)
+	_inject_section_translation()
 	init_settings()
 	# Glass conversion hook for every glTF import in the project —
 	# inert for assets without transmission materials.
