@@ -1215,6 +1215,18 @@ func _dl_finish() -> void:
 	# converting so the state surface keeps reading "Converting…".
 	_converting = true
 	await Conversions.apply_alpha(_dl_dest)
+	# Decals additionally get their ao/roughness/metallic packed into
+	# the ORM texture a Decal node samples — irrelevant for every other
+	# kind, so the byte loop only runs for them.
+	if str(_dl_asset.get("type", "")) == "decal":
+		var dest := _dl_dest
+		var task := WorkerThreadPool.add_task(
+			func(): Conversions.prepare_decal_textures(dest))
+		var deadline := Time.get_ticks_msec() + Conversions.CONVERSION_TIMEOUT_MS
+		var tree := Engine.get_main_loop() as SceneTree
+		while not WorkerThreadPool.is_task_completed(task) \
+				and Time.get_ticks_msec() < deadline:
+			await tree.process_frame
 	_converting = false
 	Conversions.keep_unimported(_dl_dest)
 	StreamedImports.rewrite_download_tree(_dl_dest)

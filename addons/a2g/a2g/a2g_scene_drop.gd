@@ -133,6 +133,19 @@ const SWEEP_FLAT_RATIO := 0.3
 ## so this sign must not be renderer-dependent.
 const SURFACE_DEPTH_BIAS := 0.00001
 
+## Decal default footprint when the provider ships no real dimensions —
+## wall-grime strips read at about a meter across.
+const DECAL_DEFAULT_WIDTH := 1.0
+## Projection depth stays shallow — the volume must straddle the
+## surface, not swallow the room. upper/lower fade are off for surface
+## decals, so the caps can sit close.
+const DECAL_DEPTH_RATIO := 0.25
+const DECAL_DEPTH_MIN := 0.05
+const DECAL_DEPTH_MAX := 0.5
+## Provider dimensions are catalog values — a malformed gigameter
+## entry must not swallow the scene.
+const DECAL_MAX_SIZE := 20.0
+
 const PLACE_EXTS := ["glb", "gltf", "fbx", "obj", "tscn", "blend"]
 const HDRI_EXTS := ["hdr", "exr"]
 const MAT_EXTS := ["tres", "res", "material"]
@@ -186,6 +199,13 @@ var _remote_picker: Object
 var _hover_accept := false
 var _remote_surface := -1
 var _remote_point := Vector3.ZERO
+## Orientation of the surface hit at drop time — decal commits project
+## along it. ZERO means "no surface info" (fallback pick, empty scene).
+var _remote_normal := Vector3.ZERO
+## The one-time decal texture preparation per drop — ORM pack + alpha
+## bake of legacy downloads — and its result for commit/reuse.
+var _decal_prepared := false
+var _decal_set := {}
 var _remote_wait := 0
 var _import_idle_since := 0
 var _import_nudged := false
@@ -220,14 +240,15 @@ func _ready() -> void:
 func _style_status() -> void:
 	if _status == null:
 		return
+	var edscale := EditorInterface.get_editor_scale()
 	_status.add_theme_color_override("font_color", Color.WHITE)
 	# Faint dark shadow so the white caps stay readable over bright sky
 	# — low alpha keeps it a soft halo, not a hard offset copy.
 	_status.add_theme_color_override("font_shadow_color",
 		Color(0.0, 0.0, 0.0, 0.3))
-	_status.add_theme_constant_override("shadow_offset_x", 1)
-	_status.add_theme_constant_override("shadow_offset_y", 1)
-	_status.add_theme_font_size_override("font_size", 10)
+	_status.add_theme_constant_override("shadow_offset_x", maxi(1, int(1.0 * edscale)))
+	_status.add_theme_constant_override("shadow_offset_y", maxi(1, int(1.0 * edscale)))
+	_status.add_theme_font_size_override("font_size", int(10.0 * edscale))
 	var tracked := FontVariation.new()
 	# Editor font names shifted in 4.8 (MSDF variants); has_theme_font
 	# resolves them inconsistently with get_theme_font, so walk the
@@ -240,14 +261,14 @@ func _style_status() -> void:
 			tracked.base_font = f
 			break
 	tracked.variation_embolden = 0.8
-	tracked.spacing_glyph = 2
-	tracked.spacing_space = 4
+	tracked.spacing_glyph = int(2.0 * edscale)
+	tracked.spacing_space = int(4.0 * edscale)
 	if tracked.base_font != null:
 		# No base font at all → keep the theme default (a FontVariation
 		# with no base renders nothing).
 		_status.add_theme_font_override("font", tracked)
 	_status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_status.offset_top = 28.0
+	_status.offset_top = 28.0 * edscale
 
 
 func _notification(what: int) -> void:
@@ -380,6 +401,9 @@ func _can_drop_data(at: Vector2, data: Variant) -> bool:
 			_show_ghost(_payload_aabb(data), hit.get("point"), kind)
 		"remote_terrain":
 			_show_ghost(_terrain_aabb(data), hit.get("point"), kind)
+		"remote_decal":
+			_show_ghost(_decal_aabb(data), hit.get("point"), kind, null, null,
+				_decal_basis(hit.get("normal", Vector3.UP)))
 		"remote_assign", "local_assign":
 			var mi := _assign_target(hit.get("node"))
 			if mi == null:
@@ -407,11 +431,12 @@ func _drop_data(at: Vector2, data: Variant) -> void:
 		return
 	var hit := _pick_hit(at)
 	match kind:
-		"remote", "remote_assign", "remote_hdri", "remote_terrain":
+		"remote", "remote_assign", "remote_hdri", "remote_terrain", "remote_decal":
 			if not _ensure_scene_root():
 				_show_status("couldn't create a scene")
 				return
 			var point: Vector3 = hit.get("point", _ghost_bottom())
+			_remote_normal = hit.get("normal", Vector3.ZERO)
 			# Shift = all surfaces — resolved HERE, at drop time: the
 			# commit of a remote download fires seconds later, when the
 			# key state no longer reflects the user's intent.
@@ -453,9 +478,14 @@ func _drop_kind(data: Variant) -> String:
 			return "remote_hdri"
 		if kind in ["material", "texture"]:
 			return "remote_assign"
-		# Map-set kinds carry no geometry — a terrain/decal/atlas is a
+		# A decal is a projection, not geometry: alpha-carrying texture
+		# sets orient along the surface normal as a Decal node (or its
+		# fallback), never a flat terrain plane.
+		if kind == "decal":
+			return "remote_decal"
+		# Map-set kinds carry no geometry — a terrain/atlas is a
 		# stack of images, so it places a textured plane, not a model.
-		if kind in ["terrain", "decal", "atlas", "plain-image", "brush"]:
+		if kind in ["terrain", "atlas", "plain-image", "brush"]:
 			return "remote_terrain"
 		# File-only payloads: .sbsar has no Godot importer or runtime —
 		# the FileSystem-dock drop still downloads it (external pipeline
@@ -606,6 +636,8 @@ func _pick_hit(at: Vector2) -> Dictionary:
 		if not hit.is_empty():
 			best = origin.distance_to(hit["position"])
 			out = {"point": hit["position"], "node": hit.get("collider"), "dist": best}
+			if hit.has("normal"):
+				out["normal"] = hit["normal"]
 	var v := _ray_visuals(origin, far, best)
 	if not v.is_empty():
 		out = v
@@ -616,7 +648,7 @@ func _pick_hit(at: Vector2) -> Dictionary:
 	if out.is_empty() and absf(dir.y) > 0.001:
 		var t := -origin.y / dir.y
 		if t > 0.0:
-			out = {"point": origin + dir * t, "node": null}
+			out = {"point": origin + dir * t, "node": null, "normal": Vector3.UP}
 	if out.is_empty():
 		out = {"point": origin + dir * 10.0, "node": null}
 	return out
@@ -693,27 +725,57 @@ func _ray_visuals(origin: Vector3, far: Vector3, current_best: float) -> Diction
 		var p: Variant = wbox.intersects_segment(origin, far)
 		if p == null:
 			continue
-		candidates.append({"n": n3d, "d": origin.distance_to(p), "p": p})
+		candidates.append({"n": n3d, "d": origin.distance_to(p), "p": p, "box": wbox})
 	candidates.sort_custom(func(a, b): return a["d"] < b["d"])
 	if candidates.size() > MAX_PICK_CANDIDATES:
 		candidates.resize(MAX_PICK_CANDIDATES)
+	# Fair-share budget: one million-triangle mesh whose box the ray
+	# merely clips must not starve every later candidate — each mesh
+	# gets at most the remaining budget divided by the remaining
+	# candidates, so small certain hits (a wall behind a scanned rock's
+	# huge AABB) always complete. Underspent slices roll forward.
 	var budget := MAX_PICK_TRIS
+	var shares := candidates.size()
 	for c in candidates:
 		if c["d"] >= best or budget <= 0:
 			break
 		var mi := c["n"] as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			best = c["d"]
-			out = {"point": c["p"], "node": c["n"], "dist": c["d"]}
+			out = {"point": c["p"], "node": c["n"], "dist": c["d"],
+				"normal": _box_face_normal(c["box"], c["p"], far - origin)}
+			shares -= 1
 			continue
-		var h := _mesh_hit(mi, origin, far, best, budget)
+		var slice: int = maxi(budget / maxi(shares, 1), 4000)
+		var h := _mesh_hit(mi, origin, far, best, slice)
 		budget -= int(h.get("tested", 0))
+		shares -= 1
 		if h.has("point"):
 			best = h["dist"]
 			out = {"point": h["point"], "node": mi, "dist": h["dist"]}
+			if h.has("normal"):
+				out["normal"] = h["normal"]
 			if h.has("surface"):
 				out["surface"] = h["surface"]
 	return out
+
+
+## Dominant-axis face normal of a world box at an entry point — the
+## coarse orientation for nodes without triangle geometry (CSG shapes,
+## GridMaps), flipped toward the ray origin so it faces the dropper.
+func _box_face_normal(wbox: AABB, p: Vector3, ray: Vector3) -> Vector3:
+	var n := Vector3.UP
+	if wbox.size.x > 0.001 and wbox.size.y > 0.001 and wbox.size.z > 0.001:
+		var rel := (p - wbox.get_center()) / (wbox.size * 0.5)
+		if absf(rel.x) >= absf(rel.y) and absf(rel.x) >= absf(rel.z):
+			n = Vector3(signf(rel.x), 0.0, 0.0)
+		elif absf(rel.y) >= absf(rel.z):
+			n = Vector3(0.0, signf(rel.y), 0.0)
+		else:
+			n = Vector3(0.0, 0.0, signf(rel.z))
+	if n.dot(ray) > 0.0:
+		n = -n
+	return n
 
 
 ## Per-drag triangle soup per mesh: surface_get_arrays already hands
@@ -776,6 +838,20 @@ func _mesh_hit(mi: MeshInstance3D, origin: Vector3, far: Vector3,
 	if best_p == null:
 		return {"tested": tested}
 	var out := {"point": best_p, "dist": best_d, "tested": tested}
+	if best_tri >= 0:
+		# World-space triangle normal (crossing transformed verts is the
+		# inverse-transpose math exactly, incl. non-uniform scale),
+		# flipped toward the ray origin — the orientation input decals
+		# project along.
+		var wa: Vector3 = xf * tris[best_tri * 3]
+		var wb: Vector3 = xf * tris[best_tri * 3 + 1]
+		var wc: Vector3 = xf * tris[best_tri * 3 + 2]
+		var n := (wb - wa).cross(wc - wa)
+		if n.length_squared() > 0.0000001:
+			n = n.normalized()
+			if n.dot(far - origin) > 0.0:
+				n = -n
+			out["normal"] = n
 	var ranges: Array = _tri_surf_cache.get(mi.mesh.get_instance_id(), [])
 	if best_tri >= 0:
 		for r in ranges:
@@ -1053,7 +1129,8 @@ func _equator_mesh() -> ImmediateMesh:
 ## dome centered on the hit (the sky is global — the point only
 ## anchors WHERE the horizon line shows).
 func _show_ghost(box: AABB, at: Variant, kind: String,
-		exact_mesh: Mesh = null, exact_edges: ImmediateMesh = null) -> void:
+		exact_mesh: Mesh = null, exact_edges: ImmediateMesh = null,
+		orient: Basis = Basis()) -> void:
 	var dome := kind.ends_with("hdri") or kind == "local_sky"
 	if _ghost != null and _ghost_dome != dome:
 		_clear_ghost()
@@ -1095,15 +1172,15 @@ func _show_ghost(box: AABB, at: Variant, kind: String,
 		# world-space offsets on large meshes; only the proxy box may pad.
 		sc = box.size if exact_active else box.size * 1.03
 	else:
-		pos = at + Vector3(0.0, box.size.y * 0.5, 0.0)
+		pos = at + orient * Vector3(0.0, box.size.y * 0.5, 0.0)
 		sc = box.size
 	var min_scale := 0.0001 if exact_active else 0.05
 	for i in 3:
 		sc[i] = maxf(sc[i], min_scale)
-	_ghost.global_position = pos
-	_ghost.scale = sc
+	_ghost.global_transform = Transform3D(orient * Basis.from_scale(sc), pos)
 	var active_mat: ShaderMaterial = _surface_ghost_mat if exact_active else _ghost_mat
-	var place := kind in ["remote", "remote_terrain", "local_place_external"]
+	var place := kind in ["remote", "remote_terrain", "remote_decal",
+		"local_place_external"]
 	var fill := PLACE_COLOR if place else \
 		HDRI_COLOR if dome else ASSIGN_COLOR
 	var empty := PLACE_EMPTY if place else \
@@ -1212,6 +1289,8 @@ func _start_remote(data: Dictionary, kind: String, point: Vector3,
 	_remote_kind = kind
 	_remote_target = target
 	_remote_point = point
+	_decal_prepared = false
+	_decal_set = {}
 	_remote_wait = 0
 	_import_idle_since = 0
 	_import_nudged = false
@@ -1368,6 +1447,10 @@ func _finish_remote() -> void:
 			_commit_remote_assign(dir)
 		"remote_terrain":
 			_commit_remote_terrain(dir, point)
+		"remote_decal":
+			# The exact surface hit, not the ghost's bottom edge — a
+			# decal is flush on the surface by definition.
+			_commit_remote_decal(dir, _remote_point, _remote_normal)
 		"remote_hdri":
 			var file := _scan_for(dir, HDRI_EXTS)
 			if file.is_empty():
@@ -1387,6 +1470,9 @@ func _reset_remote() -> void:
 	_remote_kind = ""
 	_remote_target = null
 	_remote_picker = null
+	_remote_normal = Vector3.ZERO
+	_decal_prepared = false
+	_decal_set = {}
 	_remote_wait = 0
 	_import_idle_since = 0
 	_import_nudged = false
@@ -1429,6 +1515,8 @@ func _remote_payload_ready(dir: String) -> bool:
 			return _terrain_material(dir) != null
 		"remote_hdri":
 			return _scan_for(dir, HDRI_EXTS) != ""
+		"remote_decal":
+			return not str(Conversions.decal_texture_set(dir) 				.get("albedo", "")).is_empty()
 	return false
 
 
@@ -1445,6 +1533,22 @@ func _remote_payload_ready(dir: String) -> bool:
 func _awaiting_import(dir: String) -> bool:
 	if _remote_kind == "remote_hdri":
 		return _unimported(_scan_for(dir, HDRI_EXTS))
+	if _remote_kind == "remote_decal":
+		# One-time per drop: opacity baked into the albedo alpha and
+		# ao/roughness/metallic packed ORM — download-time preparation
+		# already covers fresh downloads, this is the legacy-folder
+		# catch-up (idempotent). The files it writes then import through
+		# the same gate as everything else.
+		if not _decal_prepared:
+			_decal_prepared = true
+			var pre := Conversions.decal_texture_set(dir)
+			_decal_set = Conversions.prepare_decal_textures(dir)
+			# Files the preparation just wrote must be detected NOW —
+			# the import budget after a scan is tight, and waiting the
+			# idle second before nudging burns half of it.
+			if str(pre.get("alpha", "")) != str(_decal_set.get("alpha", "")) 					or str(pre.get("orm", "")) != str(_decal_set.get("orm", "")):
+				EditorInterface.get_resource_filesystem().scan()
+		return _decal_set_unimported()
 	if _remote_kind not in ["remote_assign", "remote_terrain"]:
 		return false
 	var file := _scan_for(dir, MAT_EXTS)
@@ -1638,6 +1742,190 @@ func _commit_remote_heightmap(dir: String, heightmap: String, point: Vector3) ->
 	_commit_add(mi, root, "Drop %s" % mi.name, point)
 
 
+# MARK: decals — projection along the surface normal
+
+## Decal nodes render in Forward+/Mobile natively and in Compatibility
+## from Godot 4.8 on (merged engine support). Older runtimes on
+## Compatibility get the oriented alpha-plane fallback instead of an
+## invisible node — degraded, never broken.
+static func _decal_supported() -> bool:
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		return true
+	var v: Dictionary = Engine.get_version_info()
+	return int(v.get("major", 4)) > 4 or int(v.get("minor", 0)) >= 8
+
+
+## Footprint (x width, z height in decal space) — provider dimensions
+## when the catalog ships them nonzero (already meters), otherwise the
+## default width scaled by the albedo's aspect ratio so a 4:1 leaking
+## strip never lands square.
+static func _decal_size(data: Dictionary, tex_size: Vector2) -> Vector2:
+	var width := DECAL_DEFAULT_WIDTH
+	var height := 0.0
+	var dims: Variant = data.get("remote_dimensions")
+	if dims is Callable:
+		dims = dims.call()
+	if dims is Vector3:
+		if dims.x > 0.001:
+			width = dims.x
+		if dims.y > 0.001:
+			height = dims.y
+	if height <= 0.001 and tex_size.x > 0.0:
+		height = width * tex_size.y / tex_size.x
+	if height <= 0.001:
+		height = width
+	return Vector2(clampf(width, 0.05, DECAL_MAX_SIZE),
+		clampf(height, 0.05, DECAL_MAX_SIZE))
+
+
+## Ghost box in decal-local space: x/z the footprint, y the shallow
+## projection depth.
+static func _decal_aabb(data: Dictionary) -> AABB:
+	var dims := _decal_size(data, Vector2.ZERO)
+	var depth := clampf(dims.x * DECAL_DEPTH_RATIO, DECAL_DEPTH_MIN, DECAL_DEPTH_MAX)
+	return AABB(-Vector3(dims.x, depth, dims.y) * 0.5,
+		Vector3(dims.x, depth, dims.y))
+
+
+## Decal orientation: +Y is the surface normal (Decal projects along
+## local −Y, i.e. INTO the surface). The texture's vertical follows
+## world-up projected into the tangent plane, so a grime strip's heavy
+## image-bottom lands toward the floor; on floors/ceilings (degenerate
+## projection) the camera's facing decides instead.
+func _decal_basis(normal: Vector3) -> Basis:
+	var y := normal
+	if y.length_squared() < 0.25:
+		y = Vector3.UP
+	y = y.normalized()
+	var up := Vector3.UP - y * Vector3.UP.dot(y)
+	if up.length_squared() < 0.002:
+		var vp := EditorInterface.get_editor_viewport_3d(0)
+		var cam := vp.get_camera_3d() if vp != null else null
+		var fwd := Vector3.FORWARD
+		if cam != null:
+			fwd = -cam.global_transform.basis.z
+		up = fwd - y * fwd.dot(y)
+		if up.length_squared() < 0.002:
+			up = y.cross(Vector3.RIGHT)
+	up = up.normalized()
+	# Local +Z carries increasing texture v (image-down) — toward the
+	# floor on a wall. x completes the right-handed frame.
+	var z := -up
+	var x := y.cross(z).normalized()
+	z = x.cross(y).normalized()
+	return Basis(x, y, z)
+
+
+## The textures a decal drop commits with — the cached preparation
+## result when the import wait ran, else a fresh scan.
+func _decal_texture_set(dir: String) -> Dictionary:
+	if not _decal_set.is_empty():
+		return _decal_set
+	return Conversions.decal_texture_set(dir)
+
+
+## Import gate for the decal's bindable textures — written by the
+## preparation or shipped raw, inside res:// they must all resolve
+## before the commit loads them.
+func _decal_set_unimported() -> bool:
+	var albedo := str(_decal_set.get("alpha", ""))
+	if albedo.is_empty():
+		albedo = str(_decal_set.get("albedo", ""))
+	for f in [albedo, str(_decal_set.get("normal", "")),
+			str(_decal_set.get("orm", ""))]:
+		if not f.is_empty() and _unimported(f):
+			return true
+	return false
+
+
+## Texture load for committed decals — the import wait guarantees the
+## imported resource, the Image fallback covers outside-res payloads.
+static func _load_tex_file(path: String) -> Texture2D:
+	var p := path if path.begins_with("res://") 		else ProjectSettings.localize_path(path)
+	if ResourceLoader.exists(p):
+		return load(p)
+	var img := Image.load_from_file(path)
+	return ImageTexture.create_from_image(img) if img != null else null
+
+
+func _commit_remote_decal(dir: String, point: Vector3, normal: Vector3) -> void:
+	var set := _decal_texture_set(dir)
+	var albedo_file := str(set.get("alpha", ""))
+	if albedo_file.is_empty():
+		albedo_file = str(set.get("albedo", ""))
+	if albedo_file.is_empty():
+		_abort_remote("no usable albedo map in download")
+		return
+	var albedo := _load_tex_file(albedo_file)
+	if albedo == null:
+		_abort_remote("albedo map unreadable")
+		return
+	var dims := _decal_size(_remote,
+		Vector2(albedo.get_width(), albedo.get_height()))
+	var depth := clampf(dims.x * DECAL_DEPTH_RATIO, DECAL_DEPTH_MIN, DECAL_DEPTH_MAX)
+	var title := str(_remote.get("remote_title", "Decal")).validate_node_name()
+	var root := EditorInterface.get_edited_scene_root()
+	if not _decal_supported():
+		_commit_decal_plane(set, albedo, dims, point, normal, title, root)
+		return
+	var basis := _decal_basis(normal)
+	# The volume straddles the surface: the +Y cap hovers a centimeter
+	# off it, the rest reaches in — projections wrap onto whatever
+	# geometry the box covers.
+	var pos := point - basis.y * (depth * 0.5 - 0.01)
+	var decal := Decal.new()
+	decal.texture_albedo = albedo
+	var normal_file := str(set.get("normal", ""))
+	if not normal_file.is_empty():
+		decal.texture_normal = _load_tex_file(normal_file)
+	var orm_file := str(set.get("orm", ""))
+	if not orm_file.is_empty():
+		decal.texture_orm = _load_tex_file(orm_file)
+	decal.size = Vector3(dims.x, depth, dims.y)
+	# Surface decals sit flush — the default fade ramps would soften
+	# the projection's caps for a distance effect this use never has.
+	decal.upper_fade = 0.0
+	decal.lower_fade = 0.0
+	decal.name = title
+	_commit_add(decal, root, "Drop %s" % title, null, Transform3D(basis, pos))
+
+
+## Pre-4.8 Compatibility fallback: an oriented transparent quad flush
+## on the surface. Same footprint, same orientation logic — a quad
+## faces +Z with image-up toward +Y, so its frame is rebuilt rather
+## than reused from the decal's.
+func _commit_decal_plane(set: Dictionary, albedo: Texture2D, dims: Vector2,
+		point: Vector3, normal: Vector3, title: String, root: Node) -> void:
+	var decal_basis := _decal_basis(normal)
+	var z := decal_basis.y
+	var y := -decal_basis.z
+	var x := y.cross(z).normalized()
+	var basis := Basis(x, y, z)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = albedo
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	if albedo.get_image() != null 			and albedo.get_image().detect_alpha() == Image.ALPHA_BLEND:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	else:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mat.alpha_scissor_threshold = 0.5
+	var normal_file := str(set.get("normal", ""))
+	if not normal_file.is_empty():
+		var ntex := _load_tex_file(normal_file)
+		if ntex != null:
+			mat.normal_enabled = true
+			mat.normal_texture = ntex
+	var mi := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = dims
+	mi.mesh = q
+	mi.material_override = mat
+	mi.name = title
+	_commit_add(mi, root, "Drop %s" % title, null,
+		Transform3D(basis, point + z * 0.01))
+
+
 func _terrain_material(dir: String) -> Material:
 	var mat := _scan_material(dir)
 	return mat if mat != null else _assemble_material(dir)
@@ -1758,14 +2046,16 @@ func _load_tex(path: String) -> Texture2D:
 ## Node add + owner = one undoable action — the same shape the editor
 ## uses for its own FileSystem → viewport drops.
 func _commit_add(node: Node, parent: Node, action: String,
-		global_pos: Variant = null) -> void:
+		global_pos: Variant = null, global_xform: Variant = null) -> void:
 	var ur := EditorInterface.get_editor_undo_redo()
 	var root := EditorInterface.get_edited_scene_root()
 	ur.create_action(action)
 	# force_readable_name=true matches the editor's own node creation:
 	# repeated drops read as Lantern2/Lantern3, never @Lantern@17.
 	ur.add_do_method(parent, "add_child", node, true)
-	if global_pos != null:
+	if global_xform is Transform3D:
+		ur.add_do_method(node, "set_global_transform", global_xform)
+	elif global_pos != null:
 		ur.add_do_method(node, "set_global_position", global_pos)
 	ur.add_do_method(self, "_own_tree", node, root)
 	ur.add_do_reference(node)

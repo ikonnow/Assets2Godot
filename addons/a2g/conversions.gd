@@ -644,6 +644,10 @@ static func _collect_alpha_jobs(dir: String, jobs: Array) -> void:
 
 ## ext_resource id → path, then the albedo_texture binding → its path.
 ## "" when the material binds no albedo texture.
+## The id attribute is matched space-prefixed: a bare find("id=\"") hits
+## the id inside uid="uid://…" first whenever the line carries a uid
+## (every import-scanned resource does) — the map then keys on the uid
+## and the ExtResource("Color") lookup misses everything.
 static func _tres_albedo(text: String) -> String:
 	var ext_paths := {}
 	var albedo_id := ""
@@ -651,12 +655,12 @@ static func _tres_albedo(text: String) -> String:
 		var line := raw.strip_edges()
 		if line.begins_with("[ext_resource"):
 			var p := line.find("path=\"")
-			var i := line.find("id=\"")
+			var i := line.find(" id=\"")
 			if p >= 0 and i >= 0:
 				var q := line.find("\"", p + 6)
-				var j := line.find("\"", i + 4)
+				var j := line.find("\"", i + 5)
 				if q > p and j > i:
-					ext_paths[line.substr(i + 4, j - i - 4)] = \
+					ext_paths[line.substr(i + 5, j - i - 5)] = \
 						line.substr(p + 6, q - p - 6)
 		elif line.begins_with("albedo_texture"):
 			var a := line.find("ExtResource(\"")
@@ -809,3 +813,159 @@ static func _patch_alpha_tres(tres_path: String, albedo_rel: String,
 		f.store_string(text + "\n".join(props) + "\n")
 		f = null
 
+
+
+# MARK: decal preparation
+
+## The textures a Decal node can consume, scanned from a download dir —
+## provider-agnostic by the same suffix tokens materialize_maps binds.
+## albedo/normal/orm are what the node binds; ao/roughness/metallic/
+## opacity are the preparation inputs. "" slots mean absent. The highest
+## resolution family wins when several coexist; a baked <stem>_alpha
+## albedo is reported in alpha, never as the albedo itself.
+static func decal_texture_set(dir: String) -> Dictionary:
+	var out := {"albedo": "", "alpha": "", "normal": "", "orm": "",
+		"ao": "", "roughness": "", "metallic": "", "opacity": ""}
+	if not DirAccess.dir_exists_absolute(dir):
+		return out
+	var best := {}
+	var files := []
+	_collect_image_files(dir, files)
+	files.sort()
+	for path in files:
+		var p := str(path)
+		var stem := p.get_file().get_basename()
+		# Baked outputs (<albedo_stem>_alpha.png) are never sources — the
+		# discriminator against a provider's own *_alpha map: the bake's
+		# base stem exists as a sibling image, a provider map's doesn't.
+		if stem.ends_with("_alpha"):
+			var base := p.get_base_dir().path_join(stem.trim_suffix("_alpha"))
+			var is_bake := false
+			for ext in ["png", "jpg", "jpeg", "webp", "tga", "tif", "bmp"]:
+				if FileAccess.file_exists(base + "." + ext):
+					is_bake = true
+					break
+			if is_bake:
+				continue
+		var m := _map_parts(path.get_file(), dir.get_file())
+		if m.is_empty():
+			continue
+		var token := str(m.get("token", "")).to_lower()
+		var res := int(str(m.get("res", "0")).trim_suffix("k").trim_suffix("K"))
+		var slot := ""
+		if token.begins_with("opacity") or token.begins_with("mask") \
+				or token.begins_with("alpha"):
+			slot = "opacity"
+		else:
+			for s in MAP_BINDINGS:
+				if token in MAP_BINDINGS[s]:
+					slot = s
+					break
+		if slot.is_empty() or slot in ["height", "detail"] or not out.has(slot):
+			continue
+		if res >= int(best.get(slot, -1)):
+			best[slot] = res
+			out[slot] = path
+	# Slots a pack would duplicate stay empty when a shipped orm exists.
+	var albedo_path := str(out["albedo"])
+	if not albedo_path.is_empty():
+		var baked := albedo_path.get_basename() + "_alpha.png"
+		if FileAccess.file_exists(baked):
+			out["alpha"] = baked
+	return out
+
+
+## Every image file below [param dir] (recursive, no .import sidecars).
+static func _collect_image_files(dir: String, out: Array) -> void:
+	for sub in DirAccess.get_directories_at(dir):
+		if not sub.begins_with("."):
+			_collect_image_files(dir.path_join(sub), out)
+	for file in DirAccess.get_files_at(dir):
+		if file.get_extension().to_lower() == "import":
+			continue
+		if file.get_extension().to_lower() in \
+				["png", "jpg", "jpeg", "webp", "tga", "tif", "bmp"]:
+			out.append(dir.path_join(file))
+
+
+## Idempotent decal preparation: the separate opacity map baked into an
+## albedo alpha channel (a Decal's ONLY mask source — it has no opacity
+## slot) and ao/roughness/metallic packed into one ORM texture
+## (R=AO, G=roughness, B=metallic — the channel layout Decal.texture_orm
+## samples). Download-time and lazy drop-time callers share it; files
+## that exist are never rewritten. Returns the refreshed texture set —
+## {} when the dir carries no albedo at all.
+static func prepare_decal_textures(dir: String) -> Dictionary:
+	var set := decal_texture_set(dir)
+	if str(set.get("albedo", "")).is_empty():
+		return {}
+	if str(set.get("alpha", "")).is_empty() \
+			and not str(set.get("opacity", "")).is_empty():
+		_ensure_alpha_baked(str(set["albedo"]), str(set["opacity"]))
+	if str(set.get("orm", "")).is_empty():
+		var ao := str(set.get("ao", ""))
+		var rough := str(set.get("roughness", ""))
+		var metal := str(set.get("metallic", ""))
+		if not (ao.is_empty() and rough.is_empty() and metal.is_empty()):
+			var stem := str(set["albedo"]).get_file().get_basename()
+			var prefix := stem.substr(0, stem.rfind("_")) if "_" in stem else stem
+			var out := str(set["albedo"]).get_base_dir() \
+				.path_join(prefix + "_ORM.png")
+			_pack_orm(ao, rough, metal, out)
+	return decal_texture_set(dir)
+
+
+## Writes <albedo_stem>_alpha.png when the albedo carries no alpha of
+## its own — same bake apply_alpha performs, but tres-independent: the
+## decal consumes the file, not the material.
+static func _ensure_alpha_baked(albedo_path: String, opacity_path: String) -> String:
+	var img := Image.load_from_file(albedo_path)
+	if img == null or img.detect_alpha() != Image.ALPHA_NONE:
+		return ""
+	var mask := Image.load_from_file(opacity_path)
+	if mask == null:
+		return ""
+	_bake_alpha(img, mask)
+	var baked := albedo_path.get_basename() + "_alpha.png"
+	return baked if img.save_png(baked) == OK else ""
+
+
+## ORM channel pack — missing channels take the neutral value (AO and
+## roughness fully white, metallic zero), sources resize to the largest
+## input. Byte loop like _bake_alpha; callers run it on the worker pool.
+static func _pack_orm(ao_path: String, rough_path: String, metal_path: String,
+		out_path: String) -> bool:
+	var imgs := {}
+	var w := 0
+	var h := 0
+	for key in [["ao", ao_path], ["rough", rough_path], ["metal", metal_path]]:
+		var p := str(key[1])
+		if p.is_empty():
+			continue
+		var img := Image.load_from_file(p)
+		if img == null:
+			continue
+		imgs[key[0]] = img
+		w = maxi(w, img.get_width())
+		h = maxi(h, img.get_height())
+	if imgs.is_empty() or w <= 0 or h <= 0:
+		return false
+	var planes := {}
+	for k in imgs:
+		var img: Image = imgs[k]
+		if img.get_width() != w or img.get_height() != h:
+			img.resize(w, h, Image.INTERPOLATE_BILINEAR)
+		if img.get_format() != Image.FORMAT_L8:
+			img.convert(Image.FORMAT_L8)
+		planes[k] = img.get_data()
+	var dst := PackedByteArray()
+	dst.resize(w * h * 3)
+	var ao: PackedByteArray = planes.get("ao", PackedByteArray())
+	var rough: PackedByteArray = planes.get("rough", PackedByteArray())
+	var metal: PackedByteArray = planes.get("metal", PackedByteArray())
+	for i in w * h:
+		dst[i * 3] = ao[i] if not ao.is_empty() else 255
+		dst[i * 3 + 1] = rough[i] if not rough.is_empty() else 255
+		dst[i * 3 + 2] = metal[i] if not metal.is_empty() else 0
+	var out := Image.create_from_data(w, h, false, Image.FORMAT_RGB8, dst)
+	return out.save_png(out_path) == OK

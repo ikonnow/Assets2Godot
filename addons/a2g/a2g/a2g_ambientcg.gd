@@ -262,12 +262,20 @@ func _web_url(slug: String) -> String:
 
 ## Substance material generation rides the card payload: state answers
 ## {} / {"existing": path} / {"generate": true} per slug, the action
-## generates from the exported bitmaps. (No remote_dimensions — ambientCG
-## is materials-only, so cards simply omit the ghost-box source.)
+## generates from the exported bitmaps. Physical dimensions ride along
+## when the catalog ships them nonzero (centimeters → meters) — decals
+## size their projection volume from them; most decal rows report
+## zero, in which case the drop falls back to texture aspect.
 func _card_remote_extras(slug: String, a: Dictionary) -> Dictionary:
-	return {
+	var out := {
 		"remote_gen_material_state": Callable(self, "_gen_material_state").bind(slug, str(a.get("type", ""))),
 		"remote_gen_material": Callable(self, "_gen_material").bind(slug)}
+	var w := float(a.get("dim_w", 0.0))
+	if w > 0.0:
+		var dims := Vector3(w, float(a.get("dim_h", 0.0)),
+			float(a.get("dim_d", 0.0))) / 100.0
+		out["remote_dimensions"] = func() -> Variant: return dims
+	return out
 
 
 # MARK: seam — files API
