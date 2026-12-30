@@ -34,6 +34,7 @@ var _card: Control
 
 class DragThumb:
 	extends TextureRect
+	const DRAG_PREVIEW_SIZE := 40.0
 	var member_path := ""
 
 	func _get_drag_data(_pos: Vector2) -> Variant:
@@ -45,9 +46,10 @@ class DragThumb:
 			tr.texture = texture
 			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			tr.custom_minimum_size = Vector2.ONE * 40
+			var edscale := EditorInterface.get_editor_scale()
+			tr.custom_minimum_size = Vector2.ONE * DRAG_PREVIEW_SIZE * edscale
 			preview.add_child(tr)
-			tr.position = -Vector2.ONE * 20
+			tr.position = -Vector2.ONE * DRAG_PREVIEW_SIZE * 0.5 * edscale
 			set_drag_preview(preview)
 		return {"type": "files", "files": [member_path]}
 

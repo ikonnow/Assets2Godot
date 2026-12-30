@@ -73,6 +73,12 @@ var _index_deadlines: Dictionary = {}
 
 func _ready() -> void:
 	var edscale_layout := EditorInterface.get_editor_scale()
+	var panes := right_pane.get_parent() as Container
+	var content := panes.get_parent() as Container
+	content.add_theme_constant_override("separation", int(12 * edscale_layout))
+	panes.add_theme_constant_override("separation", int(16 * edscale_layout))
+	params_grid.add_theme_constant_override("h_separation", int(16 * edscale_layout))
+	tags_row.add_theme_constant_override("separation", int(16 * edscale_layout))
 	preview.custom_minimum_size = Vector2.ONE * 400 * edscale_layout
 	# Responsive details: the preview pane consumes extra window space while
 	# metadata keeps its stable reading width. The strip gets deliberate air.

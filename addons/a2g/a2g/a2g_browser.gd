@@ -134,7 +134,7 @@ func _ready() -> void:
 	# must reach the split edge exactly.
 	add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", int(10 * EditorInterface.get_editor_scale()))
 	add_child(vbox)
 
 	# Toolbar — host is the injected dock-wide row or a local fallback.

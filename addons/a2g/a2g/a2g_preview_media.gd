@@ -151,15 +151,16 @@ static func zoom_enabled_for_state(state: String, texture_size := 0) -> bool:
 ## Transparent pressed/hover-pressed selection: outline only, never the
 ## editor accent fill that obscures small media thumbs.
 static func selection_outline_style(accent: Color, width := 2, radius := 4) -> StyleBoxFlat:
+	var edscale := EditorInterface.get_editor_scale()
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0)
 	style.border_color = accent
-	style.set_border_width_all(width)
-	style.set_corner_radius_all(radius)
-	style.content_margin_left = 2.0
-	style.content_margin_top = 2.0
-	style.content_margin_right = 2.0
-	style.content_margin_bottom = 2.0
+	style.set_border_width_all(maxi(1, int(width * edscale)))
+	style.set_corner_radius_all(int(radius * edscale))
+	style.content_margin_left = 2.0 * edscale
+	style.content_margin_top = 2.0 * edscale
+	style.content_margin_right = 2.0 * edscale
+	style.content_margin_bottom = 2.0 * edscale
 	return style
 
 
@@ -201,8 +202,9 @@ static func map_links(entries: Dictionary, order: Array, accent: Color, on_activ
 	var box := HFlowContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	box.add_theme_constant_override("h_separation", 4)
-	box.add_theme_constant_override("v_separation", 2)
+	var edscale := EditorInterface.get_editor_scale()
+	box.add_theme_constant_override("h_separation", int(4 * edscale))
+	box.add_theme_constant_override("v_separation", int(2 * edscale))
 	var states := []
 	for state in order:
 		if str(state).begins_with("map:") and entries.has(state):
@@ -228,8 +230,8 @@ static func map_links(entries: Dictionary, order: Array, accent: Color, on_activ
 		var selected := StyleBoxFlat.new()
 		selected.bg_color = Color(0, 0, 0, 0)
 		selected.border_color = accent
-		selected.border_width_bottom = 2
-		selected.content_margin_bottom = 1.0
+		selected.border_width_bottom = maxi(1, int(2 * edscale))
+		selected.content_margin_bottom = 1.0 * edscale
 		b.add_theme_stylebox_override("pressed", selected)
 		b.add_theme_stylebox_override("hover_pressed", selected)
 		if label_font != null:
@@ -276,8 +278,8 @@ static func apply_text_link(label: Label, accent: Color, normal_color: Color,
 			var underline := StyleBoxFlat.new()
 			underline.bg_color = Color(0, 0, 0, 0)
 			underline.border_color = accent
-			underline.border_width_bottom = 2
-			underline.content_margin_bottom = 1.0
+			underline.border_width_bottom = maxi(1, int(2 * EditorInterface.get_editor_scale()))
+			underline.content_margin_bottom = 1.0 * EditorInterface.get_editor_scale()
 			label.add_theme_stylebox_override("normal", underline)
 			on_click.call())
 
@@ -291,8 +293,9 @@ static func author_links(authors: Array, accent: Color, on_activate: Callable,
 	var box := HFlowContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	box.add_theme_constant_override("h_separation", 4)
-	box.add_theme_constant_override("v_separation", 2)
+	var edscale := EditorInterface.get_editor_scale()
+	box.add_theme_constant_override("h_separation", int(4 * edscale))
+	box.add_theme_constant_override("v_separation", int(2 * edscale))
 	for i in authors.size():
 		var author := str(authors[i])
 		var b := Button.new()
@@ -308,8 +311,8 @@ static func author_links(authors: Array, accent: Color, on_activate: Callable,
 		var selected := StyleBoxFlat.new()
 		selected.bg_color = Color(0, 0, 0, 0)
 		selected.border_color = accent
-		selected.border_width_bottom = 2
-		selected.content_margin_bottom = 1.0
+		selected.border_width_bottom = maxi(1, int(2 * edscale))
+		selected.content_margin_bottom = 1.0 * edscale
 		b.add_theme_stylebox_override("pressed", selected)
 		b.add_theme_stylebox_override("hover_pressed", selected)
 		if label_font != null:

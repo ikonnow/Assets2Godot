@@ -6,6 +6,11 @@ extends RefCounted
 
 const ICON_PATH = "res://addons/a2g/a2g/a2g_icon.svg"
 
+## Additive popup-menu spacing in logical editor pixels at scale 1. The
+## values are design tokens shared by the addon surfaces.
+const MENU_SEPARATOR_VSEPARATION_ADD := 3.0
+const MENU_PANEL_TOP_ADD := 4.0
+
 ## Branded separator headlines — every ⋮ menu (A2G, providers,
 ## BlendKit) reads its labeled separators as caps text in the same
 ## bold, letter-spaced FontVariation one tick under the default size.
@@ -17,14 +22,14 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	var sep_font := FontVariation.new()
 	sep_font.base_font = menu.get_theme_default_font()
 	sep_font.variation_embolden = 0.7
-	sep_font.spacing_glyph = 4
+	sep_font.spacing_glyph = int(4.0 * edscale)
 	menu.add_theme_font_override(&"font_separator", sep_font)
 	# Two steps under the theme's body size — hardcoded pixels don't
 	# follow the editor scale, so the headings shrank relative to
 	# everything else on scaled displays; full body size reads too
 	# loud for caps. Bold + letterspacing carry the heading read.
 	menu.add_theme_font_size_override(&"font_separator_size",
-		menu.get_theme_default_font_size() - 3)
+		menu.get_theme_default_font_size() - int(3.0 * edscale))
 	# The stock separator color is the body color at 35% alpha — at caps
 	# size the headings read as thin gray instead of bold. Lift them
 	# toward the menu's own text strength, but keep a whisper of the
@@ -56,7 +61,7 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	# block above them. Uniform by necessity: PopupMenu rows are
 	# engine-measured and per-item padding does not exist.
 	menu.add_theme_constant_override(&"vseparation",
-		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(3.0 * edscale))
+		menu.get_theme_constant(&"vseparation", &"PopupMenu") + int(MENU_SEPARATOR_VSEPARATION_ADD * edscale))
 	# Breathing room around the panel edges — a small top addition only.
 	# The bottom keeps its stock margin: the inflated version row
 	# already contributes its own half-row of air, and anything stacked
@@ -72,7 +77,7 @@ static func style_menu_separators(menu: PopupMenu) -> void:
 	if panel != null:
 		var padded := panel.duplicate() as StyleBox
 		if padded != null:
-			padded.content_margin_top = padded.content_margin_top 					+ 4.0 * edscale
+			padded.content_margin_top = padded.content_margin_top 					+ MENU_PANEL_TOP_ADD * edscale
 			menu.add_theme_stylebox_override(&"panel", padded)
 
 

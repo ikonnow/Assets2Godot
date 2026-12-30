@@ -58,9 +58,11 @@ extends Node3D
 @export_tool_button("Scatter A2G assets") var scatter := _random_place
 
 const SceneDrop := preload("res://addons/a2g/a2g/a2g_scene_drop.gd")
+const PreviewPanel := preload("res://addons/a2g/a2g/a2g_preview_panel.gd")
 
 const A2GPaths = preload("res://addons/a2g/a2g/a2g_paths.gd")
 const PROVIDER_DIRS := ["polyhaven", "ambientcg", "bk_assets"]
+const PREVIEW_LOGO_SIZE := 52.0
 const SCENE_EXTS := ["gltf", "glb", "obj", "fbx"]
 const GLTF_EXTS := ["gltf", "glb"]
 const SKY_EXTS := ["hdr", "exr"]
@@ -122,8 +124,8 @@ func _ready() -> void:
 		call_deferred("_attach_editor_panel")
 		return
 	var p: Control = _spawn_runtime_ui()
-	_wire_ui(p.get_node(^"Margin/VBox"))
-	_sync_controls(p.get_node(^"Margin/VBox"))
+	_wire_ui(p.get_node(^"Margin/Scroll/VBox"))
+	_sync_controls(p.get_node(^"Margin/Scroll/VBox"))
 
 
 ## The runtime overlay is instanced from its own scene when the
@@ -170,13 +172,16 @@ func _spawn_logo_button() -> Button:
 ## spawner so a re-adopted straggler parked under older bytecode
 ## heals on the next attach instead of keeping its stale rect.
 func _layout_logo(b: Control) -> void:
-	b.custom_minimum_size = Vector2(48, 48)
+	var factor := PreviewPanel.layout_scale()
+	var outside := PreviewPanel.BASE_LEFT * factor
+	var logo_size := PREVIEW_LOGO_SIZE * factor
+	b.custom_minimum_size = Vector2.ONE * logo_size
 	b.anchor_top = 1.0
 	b.anchor_bottom = 1.0
-	b.offset_left = 12.0
-	b.offset_top = -64.0
-	b.offset_right = 64.0
-	b.offset_bottom = -12.0
+	b.offset_left = outside
+	b.offset_top = -outside - logo_size
+	b.offset_right = outside + logo_size
+	b.offset_bottom = -outside
 	b.grow_vertical = 0
 
 
@@ -227,7 +232,7 @@ func _attach_editor_panel() -> void:
 	# and structurally matching strays in the live surface — a
 	# duplicate that collides on add_child loses the panel name
 	# entirely ("@PanelContainer@<id>") yet still carries the
-	# Margin/VBox/SkyCheck subtree.
+	# Margin/Scroll/VBox/SkyCheck subtree.
 	var cands: Array = surface.get_children().duplicate()
 	for g in get_tree().get_nodes_in_group(PANEL_GROUP):
 		if g not in cands:
@@ -255,7 +260,7 @@ func _attach_editor_panel() -> void:
 				if p.has_meta(&"a2g_owner") else null
 		var is_panel: bool = owner != null or p.is_in_group(PANEL_GROUP) \
 				or str(p.name).contains(PANEL_NAME) \
-				or p.get_node_or_null(^"Margin/VBox/SkyCheck") != null
+				or p.get_node_or_null(^"Margin/Scroll/VBox/SkyCheck") != null
 		if not is_panel:
 			continue
 		if owner == self:
@@ -319,7 +324,7 @@ func _attach_editor_panel() -> void:
 	if is_instance_valid(_editor_panel) \
 			and not _editor_panel.is_queued_for_deletion() \
 			and _editor_panel.get_node_or_null(
-				^"Margin/VBox/SkyChecks/LightCheck") == null:
+				^"Margin/Scroll/VBox/SkyChecks/LightCheck") == null:
 		_editor_panel.queue_free()
 		_editor_panel = null
 	# is_instance_valid alone is not enough: a foreign sweep outranks
@@ -332,8 +337,8 @@ func _attach_editor_panel() -> void:
 		_editor_panel.name = PANEL_NAME
 		_editor_panel.set_meta(&"a2g_owner", self)
 		_editor_panel.add_to_group(PANEL_GROUP)
-		_wire_ui(_editor_panel.get_node(^"Margin/VBox"))
-	_sync_controls(_editor_panel.get_node(^"Margin/VBox"))
+		_wire_ui(_editor_panel.get_node(^"Margin/Scroll/VBox"))
+	_sync_controls(_editor_panel.get_node(^"Margin/Scroll/VBox"))
 	if _editor_panel.get_parent() != surface:
 		if _editor_panel.get_parent() != null:
 			_editor_panel.reparent(surface)
@@ -451,11 +456,11 @@ func _style_headlines(vb: VBoxContainer) -> void:
 		var fv := FontVariation.new()
 		fv.base_font = l.get_theme_default_font()
 		fv.variation_embolden = 0.7
-		fv.spacing_glyph = 4
+		fv.spacing_glyph = int(4.0 * PreviewPanel.layout_scale())
 		l.add_theme_font_override(&"font", fv)
 	# One step under body size, scale-following — a hardcoded px value
 	# ignores the editor scale, full body size is too loud for caps.
-		l.add_theme_font_size_override(&"font_size", l.get_theme_default_font_size() - 3)
+		l.add_theme_font_size_override(&"font_size", l.get_theme_default_font_size() - int(3.0 * PreviewPanel.layout_scale()))
 
 
 func _bind_slider(s: HSlider, val: Label, wr: WeakRef, prop: StringName) -> void:
@@ -592,11 +597,11 @@ func _sync_check(c: CheckBox, on: bool) -> void:
 ## Both surfaces — the runtime overlay and the parked editor twin.
 func _resync_controls() -> void:
 	_apply_ui_visible()
-	var vb := get_node_or_null(^"PreviewUI/Panel/Margin/VBox") as VBoxContainer
+	var vb := get_node_or_null(^"PreviewUI/Panel/Margin/Scroll/VBox") as VBoxContainer
 	if vb != null:
 		_sync_controls(vb)
 	if is_instance_valid(_editor_panel):
-		_sync_controls(_editor_panel.get_node(^"Margin/VBox"))
+		_sync_controls(_editor_panel.get_node(^"Margin/Scroll/VBox"))
 
 
 ## Title checkbox off → the panel hides and a flat A2G logo keeps

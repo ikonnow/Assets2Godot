@@ -69,7 +69,7 @@ var _thumbs: A2GThumbs
 
 func _ready() -> void:
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", int(10 * EditorInterface.get_editor_scale()))
 	add_child(vbox)
 
 	var search_row := HBoxContainer.new()

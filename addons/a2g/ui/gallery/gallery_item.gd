@@ -79,7 +79,13 @@ func _ready() -> void:
 	var edscale := EditorInterface.get_editor_scale()
 	if _width == 0.0:
 		_width = MIN_WIDTH * edscale
-	downloaded_icon.custom_minimum_size = Vector2.ONE * 16 * edscale
+	var icon_size := 16.0 * edscale
+	var icon_inset := 6.0 * edscale
+	downloaded_icon.custom_minimum_size = Vector2.ONE * icon_size
+	downloaded_icon.offset_left = -icon_inset - icon_size
+	downloaded_icon.offset_top = icon_inset
+	downloaded_icon.offset_right = -icon_inset
+	downloaded_icon.offset_bottom = icon_inset + icon_size
 	download_track.offset_top = -DOWNLOAD_BAR_HEIGHT * edscale
 	pressed.connect(func(): selected.emit(asset))
 	mouse_entered.connect(_set_hovered.bind(true))

@@ -603,12 +603,12 @@ func _caps_label(text: String, tooltip: String) -> Label:
 	label.tooltip_text = tooltip
 	label.mouse_filter = Control.MOUSE_FILTER_PASS
 	var fv := FontVariation.new()
-	fv.base_font = label.get_theme_default_font()
+	fv.base_font = get_theme_default_font()
 	fv.variation_embolden = 0.7
-	fv.spacing_glyph = 4
+	fv.spacing_glyph = int(4.0 * EditorInterface.get_editor_scale())
 	label.add_theme_font_override("font", fv)
 	label.add_theme_font_size_override("font_size",
-		label.get_theme_default_font_size() - 3)
+		get_theme_default_font_size() - int(3.0 * EditorInterface.get_editor_scale()))
 	return label
 
 

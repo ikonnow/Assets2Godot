@@ -1,5 +1,7 @@
 [gd_scene format=3]
 
+[ext_resource type="Script" path="res://addons/a2g/a2g/a2g_preview_panel.gd" id="1_panel"]
+
 [sub_resource type="StyleBoxLine" id="StyleBoxLine_sep"]
 color = Color(1, 1, 1, 0.5)
 thickness = 1
@@ -12,6 +14,7 @@ offset_top = -352.0
 offset_right = 276.0
 offset_bottom = -12.0
 grow_vertical = 0
+script = ExtResource("1_panel")
 
 [node name="Margin" type="MarginContainer" parent="."]
 theme_override_constants/margin_left = 10
@@ -19,39 +22,44 @@ theme_override_constants/margin_top = 10
 theme_override_constants/margin_right = 10
 theme_override_constants/margin_bottom = 10
 
-[node name="VBox" type="VBoxContainer" parent="Margin"]
+[node name="Scroll" type="ScrollContainer" parent="Margin"]
+horizontal_scroll_mode = 1
+vertical_scroll_mode = 1
+
+[node name="VBox" type="VBoxContainer" parent="Margin/Scroll"]
+size_flags_horizontal = 3
 theme_override_constants/separation = 6
 
-[node name="Title" type="CheckBox" parent="Margin/VBox"]
+[node name="Title" type="CheckBox" parent="Margin/Scroll/VBox"]
 button_pressed = true
 tooltip_text = "Hide the A2G preview panel — a small logo button stays bottom-left to bring it back."
 text = "A2G PREVIEW"
 
-[node name="Sep" type="HSeparator" parent="Margin/VBox"]
+[node name="Sep" type="HSeparator" parent="Margin/Scroll/VBox"]
 theme_override_constants/separation = 8
 theme_override_styles/separator = SubResource("StyleBoxLine_sep")
 
-[node name="SkyChecks" type="HBoxContainer" parent="Margin/VBox"]
+[node name="SkyChecks" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 
-[node name="LightCheck" type="CheckBox" parent="Margin/VBox/SkyChecks"]
+[node name="LightCheck" type="CheckBox" parent="Margin/Scroll/VBox/SkyChecks"]
 size_flags_horizontal = 3
 button_pressed = true
 tooltip_text = "Use the stage's neutral environment + sun for lighting. Uncheck to keep the edited scene's own lighting untouched — the stage then contributes nothing (no swapped sky, no second sun). Only offered while injected into another scene."
 text = "Preview lighting"
 
-[node name="SkyCheck" type="CheckBox" parent="Margin/VBox/SkyChecks"]
+[node name="SkyCheck" type="CheckBox" parent="Margin/Scroll/VBox/SkyChecks"]
 button_pressed = true
 tooltip_text = "Sky backdrop on/off. Ambient light + reflections stay sky-sourced — use it to judge a dropped HDRI's light without the panorama."
 text = "Activate sky"
 
-[node name="SkyRow" type="HBoxContainer" parent="Margin/VBox"]
+[node name="SkyRow" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 
-[node name="LblS" type="Label" parent="Margin/VBox/SkyRow"]
+[node name="LblS" type="Label" parent="Margin/Scroll/VBox/SkyRow"]
 vertical_alignment = 1
 size_flags_vertical = 4
 text = "Sky energy"
 
-[node name="SkySlider" type="HSlider" parent="Margin/VBox/SkyRow"]
+[node name="SkySlider" type="HSlider" parent="Margin/Scroll/VBox/SkyRow"]
 size_flags_vertical = 4
 tooltip_text = "Scales the sky's brightness — backdrop and sky-sourced ambient light / reflections together."
 custom_minimum_size = Vector2(90, 0)
@@ -60,27 +68,27 @@ max_value = 2.0
 step = 0.05
 value = 1.0
 
-[node name="SkyVal" type="Label" parent="Margin/VBox/SkyRow"]
+[node name="SkyVal" type="Label" parent="Margin/Scroll/VBox/SkyRow"]
 vertical_alignment = 1
 size_flags_vertical = 4
 custom_minimum_size = Vector2(48, 0)
 text = "×1.00"
 
-[node name="SkyAuto" type="CheckBox" parent="Margin/VBox/SkyRow"]
+[node name="SkyAuto" type="CheckBox" parent="Margin/Scroll/VBox/SkyRow"]
 size_flags_vertical = 4
 button_pressed = true
 tooltip_text = "Auto-expose dropped skies: measure the HDRI's brightness and attenuate the sky energy to match — bright day skies stop overexposing, dark skies keep their character. Off writes the raw drop like before. Same switch as ⋮ › Auto-expose dropped skies."
 text = "Auto"
 
-[node name="UvRow" type="HBoxContainer" parent="Margin/VBox"]
+[node name="UvRow" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 
-[node name="LblU" type="Label" parent="Margin/VBox/UvRow"]
+[node name="LblU" type="Label" parent="Margin/Scroll/VBox/UvRow"]
 vertical_alignment = 1
 size_flags_vertical = 4
 tooltip_text = "How often the ground material repeats across the plane. A dropped .tres is duplicated first — the file on disk never changes."
 text = "Ground tiling"
 
-[node name="UvSlider" type="HSlider" parent="Margin/VBox/UvRow"]
+[node name="UvSlider" type="HSlider" parent="Margin/Scroll/VBox/UvRow"]
 size_flags_vertical = 4
 tooltip_text = "How often the ground material repeats across the plane. A dropped .tres is duplicated first — the file on disk never changes."
 custom_minimum_size = Vector2(90, 0)
@@ -90,7 +98,7 @@ max_value = 8.0
 step = 0.25
 value = 1.0
 
-[node name="UvVal" type="SpinBox" parent="Margin/VBox/UvRow"]
+[node name="UvVal" type="SpinBox" parent="Margin/Scroll/VBox/UvRow"]
 size_flags_vertical = 4
 tooltip_text = "How often the ground material repeats across the plane — type any value, the slider range grows to follow. A dropped .tres is duplicated first — the file on disk never changes."
 custom_minimum_size = Vector2(56, 0)
@@ -100,56 +108,56 @@ step = 0.25
 allow_greater = true
 value = 1.0
 
-[node name="Sep2" type="HSeparator" parent="Margin/VBox"]
+[node name="Sep2" type="HSeparator" parent="Margin/Scroll/VBox"]
 theme_override_constants/separation = 8
 theme_override_styles/separator = SubResource("StyleBoxLine_sep")
 
-[node name="LblZones" type="Label" parent="Margin/VBox"]
+[node name="LblZones" type="Label" parent="Margin/Scroll/VBox"]
 text = "SHOW ZONES"
 
-[node name="ZoneGrid" type="GridContainer" parent="Margin/VBox"]
+[node name="ZoneGrid" type="GridContainer" parent="Margin/Scroll/VBox"]
 columns = 2
 
-[node name="ZnRefs" type="CheckBox" parent="Margin/VBox/ZoneGrid"]
+[node name="ZnRefs" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
 button_pressed = true
 tooltip_text = "Lookdev references — chrome, 18% gray, roughness ramp, RGB primaries."
 text = "Reference spheres"
 
-[node name="ZnTargets" type="CheckBox" parent="Margin/VBox/ZoneGrid"]
+[node name="ZnTargets" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
 button_pressed = true
 tooltip_text = "Material test surfaces — wall, ramp, cylinder, column, large sphere."
 text = "Drop targets"
 
-[node name="ZnScale" type="CheckBox" parent="Margin/VBox/ZoneGrid"]
+[node name="ZnScale" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
 button_pressed = true
 tooltip_text = "0.25–4 m cubes for judging asset dimensions."
 text = "Scale cubes"
 
-[node name="ZnStages" type="CheckBox" parent="Margin/VBox/ZoneGrid"]
+[node name="ZnStages" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
 button_pressed = true
 tooltip_text = "One live example per downloaded asset type, per provider."
 text = "Provider stages"
 
-[node name="SoloCheck" type="CheckBox" parent="Margin/VBox"]
+[node name="SoloCheck" type="CheckBox" parent="Margin/Scroll/VBox"]
 tooltip_text = "Isolate the selection: hides every zone except the nodes you have selected (or the placed models, when nothing is selected in a running game). Environment, ground, pad and sun stay — the isolated object keeps its light."
 text = "Solo view"
 
-[node name="Sep3" type="HSeparator" parent="Margin/VBox"]
+[node name="Sep3" type="HSeparator" parent="Margin/Scroll/VBox"]
 theme_override_constants/separation = 8
 theme_override_styles/separator = SubResource("StyleBoxLine_sep")
 
-[node name="LblPlace" type="Label" parent="Margin/VBox"]
+[node name="LblPlace" type="Label" parent="Margin/Scroll/VBox"]
 text = "PLACEMENT"
 
-[node name="BtnRow" type="HBoxContainer" parent="Margin/VBox"]
+[node name="BtnRow" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 theme_override_constants/separation = 8
 
-[node name="BtnAutoplace" type="Button" parent="Margin/VBox/BtnRow"]
+[node name="BtnAutoplace" type="Button" parent="Margin/Scroll/VBox/BtnRow"]
 size_flags_horizontal = 3
 tooltip_text = "Random downloaded material on each drop target, a downloaded HDRI into the sky, one model centered on the pad."
 text = "Autoplace A2G"
 
-[node name="BtnScatter" type="Button" parent="Margin/VBox/BtnRow"]
+[node name="BtnScatter" type="Button" parent="Margin/Scroll/VBox/BtnRow"]
 size_flags_horizontal = 3
 tooltip_text = "Up to 3 random downloaded models scattered on the drop pad — re-press replaces them."
 text = "Scatter A2G"
