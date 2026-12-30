@@ -101,10 +101,22 @@ const RAY_LEN := 4000.0
 ## is treated as a rejected start (queue full, plan-gated, …).
 const ABORT_FRAMES := 240
 const HOST_RECHECK := 30
-## Idle editor (no scan running) with a material's maps still
-## unimported: after this long the import wait rescans once — and after
-## that rescan, gives up.
-const IMPORT_IDLE_MS := 1000
+## The import wait's insurance scan cadence. A scan that STARTED before
+## the provider finished writing never detects the files, and scan()
+## while another scan runs is a silent no-op — so while nothing scans,
+## the wait re-scans on this cadence. Redundant scans cost little:
+## threaded, incremental, and a scan joining after the import finds
+## nothing new.
+const IMPORT_NUDGE_MS := 4000
+## Hard failure ceiling of the import wait — a ceiling, never the
+## expectation: the gate clears the moment the maps load. Godot 4.x
+## runs the scan-triggered reimport entirely OUTSIDE is_scanning()
+## (the scan thread sets scanning=false, then the main thread's join
+## calls reimport_files) while EditorProgress steps pump main-loop
+## frames — so neither scanning nor idle time say anything about
+## import progress, and VRAM compression of a texture set takes
+## seconds to minutes depending on size and machine.
+const IMPORT_WAIT_MS := 120000
 ## A download that showed life (progress > 0 or a payload folder) and
 ## then reports the same numbers for this long is stalled — the poll
 ## would otherwise pin "Downloading A2G" on screen forever.
@@ -207,8 +219,8 @@ var _remote_normal := Vector3.ZERO
 var _decal_prepared := false
 var _decal_set := {}
 var _remote_wait := 0
-var _import_idle_since := 0
-var _import_nudged := false
+var _import_wait_since := 0
+var _import_last_nudge := 0
 var _last_prog := -2.0
 var _last_dir := "__none__"
 var _last_label := ""
@@ -1292,8 +1304,8 @@ func _start_remote(data: Dictionary, kind: String, point: Vector3,
 	_decal_prepared = false
 	_decal_set = {}
 	_remote_wait = 0
-	_import_idle_since = 0
-	_import_nudged = false
+	_import_wait_since = 0
+	_import_last_nudge = 0
 	_last_prog = -2.0
 	_last_dir = "__none__"
 	_last_label = ""
@@ -1380,13 +1392,17 @@ func _poll_remote() -> void:
 		_remote_wait = 0
 		if _ghost_mat != null:
 			_ghost_mat.set_shader_parameter("progress", 1.0)
-		_show_status("Importing A2G…")
+		var missing := _unimported_list(dir)
+		_show_status("Importing A2G…" if missing.size() < 2 \
+			else "Importing A2G… (%d left)" % missing.size())
 		var efs := EditorInterface.get_resource_filesystem()
 		match _import_step(efs.is_scanning(), Time.get_ticks_msec()):
 			"nudge":
 				efs.scan()
 			"abort":
-				_abort_remote("the editor did not import the material's maps")
+				var detail := " (%s)" % missing[0].get_file() \
+					if not missing.is_empty() else ""
+				_abort_remote("the editor did not import the dropped files in time" + detail)
 		return
 	# Stall watchdog: the label is pinned every poll, so a frozen
 	# progress must die on its own instead of camping the viewport.
@@ -1474,8 +1490,8 @@ func _reset_remote() -> void:
 	_decal_prepared = false
 	_decal_set = {}
 	_remote_wait = 0
-	_import_idle_since = 0
-	_import_nudged = false
+	_import_wait_since = 0
+	_import_last_nudge = 0
 	_last_prog = -2.0
 	_last_dir = "__none__"
 	_last_label = ""
@@ -1531,38 +1547,55 @@ func _remote_payload_ready(dir: String) -> bool:
 ## download sits in exactly that window: the provider calls scan() as
 ## progress reaches 1.0, the import lands frames later.
 func _awaiting_import(dir: String) -> bool:
-	if _remote_kind == "remote_hdri":
-		return _unimported(_scan_for(dir, HDRI_EXTS))
-	if _remote_kind == "remote_decal":
+	if _remote_kind == "remote_decal" and not _decal_prepared:
 		# One-time per drop: opacity baked into the albedo alpha and
 		# ao/roughness/metallic packed ORM — download-time preparation
 		# already covers fresh downloads, this is the legacy-folder
 		# catch-up (idempotent). The files it writes then import through
 		# the same gate as everything else.
-		if not _decal_prepared:
-			_decal_prepared = true
-			var pre := Conversions.decal_texture_set(dir)
-			_decal_set = Conversions.prepare_decal_textures(dir)
-			# Files the preparation just wrote must be detected NOW —
-			# the import budget after a scan is tight, and waiting the
-			# idle second before nudging burns half of it.
-			if str(pre.get("alpha", "")) != str(_decal_set.get("alpha", "")) 					or str(pre.get("orm", "")) != str(_decal_set.get("orm", "")):
-				EditorInterface.get_resource_filesystem().scan()
-		return _decal_set_unimported()
+		_decal_prepared = true
+		var pre := Conversions.decal_texture_set(dir)
+		_decal_set = Conversions.prepare_decal_textures(dir)
+		# Files the preparation just wrote must be detected NOW — a scan
+		# that starts before they exist never queues their reimport.
+		if str(pre.get("alpha", "")) != str(_decal_set.get("alpha", "")) \
+				or str(pre.get("orm", "")) != str(_decal_set.get("orm", "")):
+			EditorInterface.get_resource_filesystem().scan()
+	return not _unimported_list(dir).is_empty()
+
+
+## The files the active drop still waits on — single source for the
+## gate, the status count and the abort message. Kinds without an
+## importable payload wait on nothing.
+func _unimported_list(dir: String) -> Array:
+	if _remote_kind == "remote_hdri":
+		var f := _scan_for(dir, HDRI_EXTS)
+		return [f] if _unimported(f) else []
+	if _remote_kind == "remote_decal":
+		var albedo := str(_decal_set.get("alpha", ""))
+		if albedo.is_empty():
+			albedo = str(_decal_set.get("albedo", ""))
+		var out := []
+		for f in [albedo, str(_decal_set.get("normal", "")),
+				str(_decal_set.get("orm", ""))]:
+			if not f.is_empty() and _unimported(f):
+				out.append(f)
+		return out
 	if _remote_kind not in ["remote_assign", "remote_terrain"]:
-		return false
+		return []
 	var file := _scan_for(dir, MAT_EXTS)
 	if file.is_empty():
-		return false
+		return []
 	var path := ProjectSettings.localize_path(file)
 	if not path.begins_with("res://"):
-		return false
+		return []
+	var out := []
 	for dep in ResourceLoader.get_dependencies(path):
 		# "uid://…::Type::res://…" or a bare path — the path is last.
 		var p: String = dep.get_slice("::", dep.get_slice_count("::") - 1)
 		if _unimported(p):
-			return true
-	return false
+			out.append(p)
+	return out
 
 
 ## On disk but not loadable = no .import yet (exists() turns true
@@ -1575,24 +1608,25 @@ func _unimported(path: String) -> bool:
 			and not ResourceLoader.exists(p)
 
 
-## The import wait's clock. A running scan is progress; an editor idle
-## for IMPORT_IDLE_MS with the maps still unimported gets ONE rescan —
-## the provider's scan() is a no-op while another scan runs, so its
-## files can miss that pass — and idle again after that rescan means
-## the maps will never import.
+## The import wait's clock. Neither scanning nor idle say anything
+## about import progress (see IMPORT_WAIT_MS) — the wait ends on the
+## gate condition alone: maps loadable, or the deadline hit. While no
+## scan runs it re-scans on the IMPORT_NUDGE_MS cadence as insurance
+## against the detection race — a scan that started before the provider
+## finished writing never queues the reimport, and scan() during
+## another scan is a silent no-op, so the provider's own scan can be
+## lost entirely.
 func _import_step(scanning: bool, now: int) -> String:
-	if scanning:
-		_import_idle_since = 0
-		return "wait"
-	if _import_idle_since == 0:
-		_import_idle_since = now
-	if now - _import_idle_since < IMPORT_IDLE_MS:
-		return "wait"
-	if _import_nudged:
+	if _import_wait_since == 0:
+		_import_wait_since = now
+	if now - _import_wait_since >= IMPORT_WAIT_MS:
 		return "abort"
-	_import_nudged = true
-	_import_idle_since = 0
-	return "nudge"
+	if scanning:
+		return "wait"
+	if now - _import_last_nudge >= IMPORT_NUDGE_MS:
+		_import_last_nudge = now
+		return "nudge"
+	return "wait"
 
 
 func _remote_state_now() -> Dictionary:
@@ -1822,20 +1856,6 @@ func _decal_texture_set(dir: String) -> Dictionary:
 	if not _decal_set.is_empty():
 		return _decal_set
 	return Conversions.decal_texture_set(dir)
-
-
-## Import gate for the decal's bindable textures — written by the
-## preparation or shipped raw, inside res:// they must all resolve
-## before the commit loads them.
-func _decal_set_unimported() -> bool:
-	var albedo := str(_decal_set.get("alpha", ""))
-	if albedo.is_empty():
-		albedo = str(_decal_set.get("albedo", ""))
-	for f in [albedo, str(_decal_set.get("normal", "")),
-			str(_decal_set.get("orm", ""))]:
-		if not f.is_empty() and _unimported(f):
-			return true
-	return false
 
 
 ## Texture load for committed decals — the import wait guarantees the
