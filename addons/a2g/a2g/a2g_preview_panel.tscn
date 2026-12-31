@@ -32,7 +32,7 @@ theme_override_constants/separation = 6
 
 [node name="Title" type="CheckBox" parent="Margin/Scroll/VBox"]
 button_pressed = true
-tooltip_text = "Hide the A2G preview panel — a small logo button stays bottom-left to bring it back."
+tooltip_text = "Hide the A2G preview panel — a small logo button\nstays bottom-left to bring it back."
 text = "A2G PREVIEW"
 
 [node name="Sep" type="HSeparator" parent="Margin/Scroll/VBox"]
@@ -44,13 +44,18 @@ theme_override_styles/separator = SubResource("StyleBoxLine_sep")
 [node name="LightCheck" type="CheckBox" parent="Margin/Scroll/VBox/SkyChecks"]
 size_flags_horizontal = 3
 button_pressed = true
-tooltip_text = "Use the stage's neutral environment + sun for lighting. Uncheck to keep the edited scene's own lighting untouched — the stage then contributes nothing (no swapped sky, no second sun). Only offered while injected into another scene."
+tooltip_text = "Use the stage's neutral environment + sun for lighting.\nUncheck to keep the edited scene's own lighting untouched —\nthe stage then contributes nothing (no swapped sky,\nno second sun). Only offered while injected into another scene."
 text = "Preview lighting"
 
 [node name="SkyCheck" type="CheckBox" parent="Margin/Scroll/VBox/SkyChecks"]
 button_pressed = true
-tooltip_text = "Sky backdrop on/off. Ambient light + reflections stay sky-sourced — use it to judge a dropped HDRI's light without the panorama."
+tooltip_text = "Sky backdrop on/off. Ambient light and reflections stay\nsky-sourced — judge a dropped HDRI's light\nwithout the panorama."
 text = "Activate sky"
+
+[node name="SkyAuto" type="CheckBox" parent="Margin/Scroll/VBox/SkyChecks"]
+button_pressed = true
+tooltip_text = "Auto-expose dropped skies: measure the HDRI's brightness\nand attenuate the sky energy to match — bright day skies stop\noverexposing, dark skies keep their character.\nSame switch as ⋮ › Auto-expose dropped skies."
+text = "Auto"
 
 [node name="SkyRow" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 
@@ -61,7 +66,7 @@ text = "Sky energy"
 
 [node name="SkySlider" type="HSlider" parent="Margin/Scroll/VBox/SkyRow"]
 size_flags_vertical = 4
-tooltip_text = "Scales the sky's brightness — backdrop and sky-sourced ambient light / reflections together."
+tooltip_text = "Scales the sky's brightness — backdrop and sky-sourced\nambient light / reflections together."
 custom_minimum_size = Vector2(90, 0)
 size_flags_horizontal = 3
 max_value = 2.0
@@ -74,23 +79,18 @@ size_flags_vertical = 4
 custom_minimum_size = Vector2(48, 0)
 text = "×1.00"
 
-[node name="SkyAuto" type="CheckBox" parent="Margin/Scroll/VBox/SkyRow"]
-size_flags_vertical = 4
-button_pressed = true
-tooltip_text = "Auto-expose dropped skies: measure the HDRI's brightness and attenuate the sky energy to match — bright day skies stop overexposing, dark skies keep their character. Off writes the raw drop like before. Same switch as ⋮ › Auto-expose dropped skies."
-text = "Auto"
 
 [node name="UvRow" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 
 [node name="LblU" type="Label" parent="Margin/Scroll/VBox/UvRow"]
 vertical_alignment = 1
 size_flags_vertical = 4
-tooltip_text = "How often the ground material repeats across the plane. A dropped .tres is duplicated first — the file on disk never changes."
+tooltip_text = "How often the ground material repeats across the plane.\nA dropped .tres is duplicated first — the file\non disk never changes."
 text = "Ground tiling"
 
 [node name="UvSlider" type="HSlider" parent="Margin/Scroll/VBox/UvRow"]
 size_flags_vertical = 4
-tooltip_text = "How often the ground material repeats across the plane. A dropped .tres is duplicated first — the file on disk never changes."
+tooltip_text = "How often the ground material repeats across the plane.\nA dropped .tres is duplicated first — the file\non disk never changes."
 custom_minimum_size = Vector2(90, 0)
 size_flags_horizontal = 3
 min_value = 0.25
@@ -100,7 +100,7 @@ value = 1.0
 
 [node name="UvVal" type="SpinBox" parent="Margin/Scroll/VBox/UvRow"]
 size_flags_vertical = 4
-tooltip_text = "How often the ground material repeats across the plane — type any value, the slider range grows to follow. A dropped .tres is duplicated first — the file on disk never changes."
+tooltip_text = "How often the ground material repeats across the plane —\ntype any value, the slider range grows to follow.\nA dropped .tres is duplicated first — the file\non disk never changes."
 custom_minimum_size = Vector2(56, 0)
 min_value = 0.25
 max_value = 8.0
@@ -120,12 +120,12 @@ columns = 2
 
 [node name="ZnRefs" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
 button_pressed = true
-tooltip_text = "Lookdev references — chrome, 18% gray, roughness ramp, RGB primaries."
+tooltip_text = "Lookdev references — chrome, 18% gray,\nroughness ramp, RGB primaries."
 text = "Reference spheres"
 
 [node name="ZnTargets" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
 button_pressed = true
-tooltip_text = "Material test surfaces — wall, ramp, cylinder, column, large sphere."
+tooltip_text = "Material test surfaces — wall, ramp,\ncylinder, column, large sphere."
 text = "Drop targets"
 
 [node name="ZnScale" type="CheckBox" parent="Margin/Scroll/VBox/ZoneGrid"]
@@ -139,7 +139,7 @@ tooltip_text = "One live example per downloaded asset type, per provider."
 text = "Provider stages"
 
 [node name="SoloCheck" type="CheckBox" parent="Margin/Scroll/VBox"]
-tooltip_text = "Isolate the selection: hides every zone except the nodes you have selected (or the placed models, when nothing is selected in a running game). Environment, ground, pad and sun stay — the isolated object keeps its light."
+tooltip_text = "Isolate the selection: hides every zone except the nodes\nyou have selected (or the placed models, when nothing\nis selected in a running game). Environment, ground, pad\nand sun stay — the isolated object keeps its light."
 text = "Solo view"
 
 [node name="Sep3" type="HSeparator" parent="Margin/Scroll/VBox"]
@@ -154,10 +154,10 @@ theme_override_constants/separation = 8
 
 [node name="BtnAutoplace" type="Button" parent="Margin/Scroll/VBox/BtnRow"]
 size_flags_horizontal = 3
-tooltip_text = "Random downloaded material on each drop target, a downloaded HDRI into the sky, one model centered on the pad."
+tooltip_text = "Random downloaded material on each drop target,\na downloaded HDRI into the sky,\none model centered on the pad."
 text = "Autoplace A2G"
 
 [node name="BtnScatter" type="Button" parent="Margin/Scroll/VBox/BtnRow"]
 size_flags_horizontal = 3
-tooltip_text = "Up to 3 random downloaded models scattered on the drop pad — re-press replaces them."
+tooltip_text = "Up to 3 random downloaded models scattered\non the drop pad — re-press replaces them."
 text = "Scatter A2G"

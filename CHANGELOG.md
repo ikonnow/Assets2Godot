@@ -30,6 +30,11 @@ This fork continues the Blendkit for Godot lineage under the A2G name
 
 ### Fixed
 
+- **Preview overlay layout**: the auto-expose checkbox clipped off the
+  panel's edge and the placement buttons sat cramped — the switch now
+  rides next to *Activate sky*, the panel fits its content with slack
+  instead of rounding into trailing controls, and the overlay's helper
+  texts wrap over short lines instead of running off-screen.
 - **UI follows the editor scale**: custom pixel geometry — drag-preview
   thumbnails, downloaded-state badges, dialog separations, gallery
   spacing, media-link underlines, letterspaced section caps — ignored

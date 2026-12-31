@@ -480,7 +480,8 @@ func init_gallery() -> void:
 		_dock_button.name = "A2GDockToggle"
 		_dock_button.theme_type_variation = "FlatButton"
 		_dock_button.toggle_mode = true
-		_dock_button.tooltip_text = "Dock the A2G panel into the editor — position, floating and close come from the dock's own ⋮ menu."
+		_dock_button.tooltip_text = "Dock the A2G panel into the editor — position,
+floating and close come from the dock's own ⋮ menu."
 		_dock_button.toggled.connect(func(on): set_panel_mode(
 			PanelMode.DOCKED if on else PanelMode.EMBEDDED))
 		header.add_child(_dock_button)

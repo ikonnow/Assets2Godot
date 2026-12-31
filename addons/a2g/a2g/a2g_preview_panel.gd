@@ -12,6 +12,7 @@ const BASE_BOTTOM := -12.0
 const BASE_PANEL_WIDTH := 264.0
 const BASE_PANEL_HEIGHT := 340.0
 const BASE_MARGIN := 10.0
+const BASE_WIDTH_SLACK := 10.0
 const BASE_VBOX_SEPARATION := 6.0
 const BASE_SEPARATOR_GAP := 8.0
 const BASE_SEPARATOR_THICKNESS := 1.0
@@ -58,7 +59,9 @@ func _fit_to_host() -> void:
 		var inner := Vector2(
 			margin.get_theme_constant(&"margin_left") + margin.get_theme_constant(&"margin_right"),
 			margin.get_theme_constant(&"margin_top") + margin.get_theme_constant(&"margin_bottom"))
-		desired = desired.max(vb.get_combined_minimum_size() + inner)
+		var content_min := vb.get_combined_minimum_size() + inner
+		content_min.x += BASE_WIDTH_SLACK * factor
+		desired = desired.max(content_min)
 	var width := minf(desired.x, maxf(0.0, host_size.x - outside * 2.0))
 	var height := minf(desired.y, maxf(0.0, host_size.y - outside * 2.0))
 	var scroll := get_node_or_null(^"Margin/Scroll") as ScrollContainer

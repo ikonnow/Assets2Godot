@@ -121,7 +121,9 @@ size_flags_horizontal = 3
 [node name="FileOption" type="OptionButton" parent="Content/Footer"]
 unique_name_in_owner = true
 layout_mode = 2
-tooltip_text = "File to download, or to show when it's marked as downloaded. The default follows the Model Format and Resolution in Blendkit Settings."
+tooltip_text = "File to download, or to show when it's marked as downloaded.
+The default follows the Model Format and Resolution
+in Blendkit Settings."
 
 [node name="ActionButton" type="Button" parent="Content/Footer"]
 unique_name_in_owner = true

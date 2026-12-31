@@ -378,7 +378,7 @@ func _wire_ui(vb: VBoxContainer) -> void:
 			var o = wr.get_ref()
 			if o != null:
 				o.use_preview_lighting = on)
-	var sky_auto: CheckBox = vb.get_node_or_null("SkyRow/SkyAuto")
+	var sky_auto: CheckBox = vb.get_node_or_null("SkyChecks/SkyAuto")
 	if sky_auto != null:
 		sky_auto.toggled.connect(
 			func(on: bool) -> void:
@@ -572,7 +572,7 @@ func _sync_controls(vb: VBoxContainer) -> void:
 	var sky: HSlider = vb.get_node_or_null(^"SkyRow/SkySlider")
 	if sky != null:
 		sky.editable = use_preview_lighting
-	var sky_auto: CheckBox = vb.get_node_or_null(^"SkyRow/SkyAuto")
+	var sky_auto: CheckBox = vb.get_node_or_null(^"SkyChecks/SkyAuto")
 	if sky_auto != null:
 		# Editor-only behavior (drops don't happen at runtime) — the
 		# switch reads the shared editor setting, same key the ⋮ menu
