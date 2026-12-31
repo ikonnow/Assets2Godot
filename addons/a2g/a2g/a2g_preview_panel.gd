@@ -13,6 +13,7 @@ const BASE_PANEL_WIDTH := 264.0
 const BASE_PANEL_HEIGHT := 340.0
 const BASE_MARGIN := 10.0
 const BASE_WIDTH_SLACK := 10.0
+const BASE_HEIGHT_SLACK := 8.0
 const BASE_VBOX_SEPARATION := 6.0
 const BASE_SEPARATOR_GAP := 8.0
 const BASE_SEPARATOR_THICKNESS := 1.0
@@ -61,6 +62,7 @@ func _fit_to_host() -> void:
 			margin.get_theme_constant(&"margin_top") + margin.get_theme_constant(&"margin_bottom"))
 		var content_min := vb.get_combined_minimum_size() + inner
 		content_min.x += BASE_WIDTH_SLACK * factor
+		content_min.y += BASE_HEIGHT_SLACK * factor
 		desired = desired.max(content_min)
 	var width := minf(desired.x, maxf(0.0, host_size.x - outside * 2.0))
 	var height := minf(desired.y, maxf(0.0, host_size.y - outside * 2.0))

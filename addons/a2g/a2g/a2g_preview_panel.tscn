@@ -55,7 +55,7 @@ text = "Activate sky"
 [node name="SkyAuto" type="CheckBox" parent="Margin/Scroll/VBox/SkyChecks"]
 button_pressed = true
 tooltip_text = "Auto-expose dropped skies: measure the HDRI's brightness\nand attenuate the sky energy to match — bright day skies stop\noverexposing, dark skies keep their character.\nSame switch as ⋮ › Auto-expose dropped skies."
-text = "Auto"
+text = "Auto-Exposure"
 
 [node name="SkyRow" type="HBoxContainer" parent="Margin/Scroll/VBox"]
 
