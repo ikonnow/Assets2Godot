@@ -7,12 +7,50 @@ This fork continues the Blendkit for Godot lineage under the A2G name
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-31
+
+### Added
+
+- **Decals drop as real `Decal` nodes**: dragging a decal into the scene
+  creates an oriented projection decal instead of a flat plane — the node
+  projects along the surface normal of whatever it lands on (floors,
+  walls, ramps) with the texture vertical along world-up, so leaking
+  strips run their heavy end down. Download-time preparation bakes the
+  provider's opacity map into the albedo alpha and packs ao/roughness/
+  metallic into one ORM texture; already-downloaded decal sets are
+  repaired at drop time. Pre-4.8 Compatibility renderers fall back to an
+  oriented alpha-scissor quad.
+
 ### Changed
 
 - **Assets2Godot is now A2G.** The add-on lives in `addons/a2g/` and new
   projects download into `res://a2g_assets/`. To upgrade, delete
   `addons/assets2godot/`, install, and enable **A2G** once. Settings carry
   over; projects with an existing `res://Assets2Godot/` folder keep using it.
+
+### Fixed
+
+- **UI follows the editor scale**: custom pixel geometry — drag-preview
+  thumbnails, downloaded-state badges, dialog separations, gallery
+  spacing, media-link underlines, letterspaced section caps — ignored
+  the editor scale, so hiDPI setups got cramped and misaligned UI. The
+  preview overlay is now its own layout owner and clamps into small
+  hosts behind a ScrollContainer instead of shrinking text.
+- **Slow first-time drops no longer abort**: dropping a larger texture
+  set died with "the editor did not import the material's maps" while
+  the import was still running — the wait measured scan idleness, but
+  the actual reimport runs outside the scan flag. The wait now ends on
+  the files being loadable, with a 120 s ceiling, a status line counting
+  the maps in flight, and an abort message naming the missing file.
+- **Scene-drop picking precision**: one large mesh whose bounding box
+  the ray clipped could consume the entire picking budget at box-entry
+  distance, degrading every later candidate — the budget is now shared
+  fairly across candidates with underspend rolling forward.
+- **One A2G settings section**: editor settings consolidate into a
+  single `a2g/*` section — legacy `assets2godot/*` and
+  `blendkit/client/*` keys migrate forward and are erased, no values
+  lost — and the section label renders as "A2G" instead of "A 2g". The
+  settings dialog retitles to "A2G Settings".
 
 ## 0.12.0 - 2026-12-13
 
